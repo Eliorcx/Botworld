@@ -2,195 +2,485 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#080d19">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080b16">
 <title>Botworld</title>
+
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#080d19;color:#f4f6ff;font-family:Arial,sans-serif}
-header{padding:22px 18px;background:#101a2e;border-bottom:1px solid #26344d}
-h1{margin:0;font-size:25px}
-header p{color:#9eacc4;margin:7px 0 0}
-main{padding:17px;max-width:650px;margin:auto}
-.card{background:#111d32;border:1px solid #263750;border-radius:15px;padding:17px;margin-bottom:15px}
-.label{font-size:12px;color:#9eacc4}
-.value{font-size:20px;font-weight:bold;margin-top:8px}
-button{width:100%;padding:14px;margin-top:10px;border:0;border-radius:10px;background:#536dfe;color:white;font-size:15px;font-weight:bold}
-button.secondary{background:#263750}
-button.danger{background:#a9364b}
-input,textarea,select{width:100%;padding:13px;margin-top:10px;border-radius:9px;border:1px solid #34445f;background:#091326;color:white;font-size:15px}
-textarea{min-height:90px}
-nav{display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin-bottom:17px}
-nav button{margin:0;background:#172640}
-nav button.active{background:#536dfe}
+body{margin:0;background:#080b16;color:#f4f5ff;font-family:Arial,sans-serif}
+button,input,textarea{font:inherit}
+button{cursor:pointer}
+.app{max-width:650px;margin:auto;min-height:100vh;padding:18px}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 0 22px}
+.brand{font-size:24px;font-weight:900;letter-spacing:1px}
+.brand span{color:#8c70ff}
+.menu-btn{background:#171b30;border:1px solid #303653;color:white;padding:11px 14px;border-radius:12px}
+.nav{display:none;background:#11162a;border:1px solid #252c48;border-radius:15px;padding:10px;margin-bottom:18px}
+.nav button{display:block;width:100%;text-align:left;background:none;border:0;color:white;padding:13px;border-radius:9px}
+.nav button:hover{background:#242b48}
 .page{display:none}
 .page.active{display:block}
-.muted{color:#9eacc4;font-size:13px;line-height:1.6}
-.bot{padding:13px;background:#0a1427;border-radius:10px;margin-top:10px}
-#notice{padding:10px;color:#a9c4ff;font-size:13px}
+.hero{background:linear-gradient(135deg,#26205a,#111a38);padding:24px;border-radius:20px;border:1px solid #49417c;margin-bottom:16px}
+.hero h1{margin:0 0 8px;font-size:25px}
+.muted{color:#a9aec7;font-size:14px;line-height:1.6}
+.card{background:#11162a;border:1px solid #262d49;border-radius:17px;padding:18px;margin-bottom:14px}
+.card h3{margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.stat{background:#171d35;border-radius:13px;padding:16px}
+.stat strong{display:block;font-size:24px;margin-top:7px}
+.stat small{color:#a9aec7}
+.primary{background:#795cff;color:white;border:0;border-radius:12px;padding:13px 17px;font-weight:bold}
+.secondary{background:#222945;color:white;border:1px solid #3b4568;border-radius:12px;padding:12px 15px}
+.danger{background:#572334;color:#fff;border:0;border-radius:10px;padding:11px}
+input,textarea{width:100%;background:#090e1d;border:1px solid #343c5c;color:white;border-radius:11px;padding:13px;margin:7px 0 13px;outline:none}
+textarea{min-height:110px;resize:vertical}
+label{font-size:13px;color:#b9bfd7}
+.row{display:flex;gap:9px;flex-wrap:wrap}
+.row button{flex:1}
+.bot{padding:14px;background:#171d35;border-radius:13px;margin:10px 0}
+.bot strong{display:block;margin-bottom:5px}
+.status{font-size:12px;color:#9cdbb0}
+.back{background:none;border:0;color:#b7aaff;padding:8px 0 18px}
+.message{padding:12px;border-radius:10px;margin:10px 0;background:#202945;color:#d9ddf2;font-size:14px}
+.hidden{display:none!important}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#252d4b;padding:12px 18px;border-radius:12px;display:none;max-width:90%;z-index:10}
+footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
 </style>
 </head>
+
 <body>
+<div class="app">
 <header>
-<h1>🌍 BOTWORLD</h1>
-<p>Create and manage your Telegram bots</p>
+  <div class="brand">BOT<span>WORLD</span></div>
+  <button class="menu-btn" onclick="toggleMenu()">☰ Menu</button>
 </header>
 
-<main>
-<div id="notice">Loading Botworld...</div>
-
-<nav>
-<button class="active" data-page="dashboard">Dashboard</button>
-<button data-page="bots">My Bots</button>
-<button data-page="create">Create Bot</button>
-<button data-page="support">Support</button>
-<button data-page="promotion">Promotion</button>
-<button data-page="manual">Manual</button>
+<nav class="nav" id="nav">
+  <button onclick="showPage('dashboard')">🏠 Dashboard</button>
+  <button onclick="showPage('mybots')">🤖 My Bots</button>
+  <button onclick="showPage('create')">➕ Create Bot</button>
+  <button onclick="showPage('startbot')">🔎 Start Bot</button>
+  <button onclick="showPage('support')">💬 Support</button>
+  <button onclick="showPage('promotion')">📢 Promotion</button>
+  <button onclick="showPage('manual')">📖 Manual</button>
+  <button onclick="showPage('account')">👤 Account</button>
 </nav>
 
-<section id="dashboard" class="page active">
-<div class="card">
-<div class="label">BOTWORLD SPECIAL USER ID</div>
-<div class="value" id="specialId">Not loaded</div>
-<button class="secondary" onclick="copyId()">Copy ID</button>
-</div>
-<div class="card">
-<div class="label">PREMIUM STATUS</div>
-<div class="value" id="premiumStatus">Checking...</div>
-<p class="muted" id="premiumExpiry"></p>
-</div>
-<div class="card">
-<div class="label">ACTIVE BOTS</div>
-<div class="value" id="botCount">0</div>
-</div>
-<div class="card">
-<h3>Welcome to Botworld</h3>
-<p class="muted">Create, connect and manage your Telegram bots from one place.</p>
-</div>
+<!-- DASHBOARD -->
+<section class="page active" id="dashboard">
+  <div class="hero">
+    <h1>Welcome to Botworld</h1>
+    <div class="muted">Your Telegram bot management workspace.</div>
+  </div>
+
+  <div class="card">
+    <div class="muted">Botworld Special User ID</div>
+    <div class="row" style="align-items:center;margin-top:8px">
+      <strong id="specialId">Loading...</strong>
+      <button class="secondary" onclick="copyId()">Copy ID</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="stat"><small>Active Bots</small><strong id="activeBots">—</strong></div>
+    <div class="stat"><small>Total Bots</small><strong id="totalBots">—</strong></div>
+    <div class="stat"><small>Deleted Bots</small><strong id="deletedBots">—</strong></div>
+    <div class="stat"><small>Membership</small><strong id="premiumStatus">—</strong></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h3>Premium Membership</h3>
+    <p class="muted" id="premiumExpiry">Checking membership...</p>
+    <button class="primary" onclick="contactSupport()">Contact for Premium</button>
+  </div>
+
+  <div class="card">
+    <h3>Official Channels</h3>
+    <p class="muted">Join our official and developer channels.</p>
+    <div class="row">
+      <button class="secondary" onclick="openLink('https://t.me/Bot_world_officials')">Official Channel</button>
+      <button class="secondary" onclick="openLink('https://t.me/Elior_updates')">Developer Channel</button>
+    </div>
+  </div>
 </section>
 
-<section id="bots" class="page">
-<div class="card">
-<h3>My Bots</h3>
-<div id="botList" class="muted">Loading your bots...</div>
-<button onclick="loadBots()">Refresh Bots</button>
-</div>
+<!-- MY BOTS -->
+<section class="page" id="mybots">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>My Bots</h1><p class="muted">Manage your connected Telegram bots.</p></div>
+  <div id="botList" class="card">Loading your bots...</div>
 </section>
 
-<section id="create" class="page">
-<div class="card">
-<h3>Create a Bot</h3>
-<p class="muted">Describe the purpose and features you want your bot to have. Botworld will help you prepare its design.</p>
-<textarea id="botDescription" placeholder="Describe what your bot should do..."></textarea>
-<button onclick="prepareBot()">Continue</button>
-<div id="createResult" class="muted"></div>
-</div>
+<!-- CREATE BOT -->
+<section class="page" id="create">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Create Bot</h1><p class="muted">Connect a Telegram bot using its BotFather API token.</p></div>
+  <div class="card">
+    <h3>Connect Your Telegram Bot</h3>
+    <p class="muted">1. Open Telegram and contact @BotFather.<br>
+    2. Create your bot or select an existing bot.<br>
+    3. Copy its API token.<br>
+    4. Paste the token below.</p>
+    <label>BotFather API Token</label>
+    <input id="botToken" type="password" placeholder="Enter your bot token">
+    <button class="primary" id="connectButton" onclick="connectBot()">Connect Bot</button>
+    <div id="connectResult"></div>
+  </div>
 </section>
 
-<section id="support" class="page">
-<div class="card">
-<h3>Botworld Support</h3>
-<textarea id="supportMessage" placeholder="Write your support message..."></textarea>
-<button onclick="sendSupport()">Send Message</button>
-<p class="muted" id="supportResult"></p>
-</div>
+<!-- START BOT -->
+<section class="page" id="startbot">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Start Bot</h1><p class="muted">Search for a bot created through Botworld.</p></div>
+  <div class="card">
+    <label>Bot username</label>
+    <input id="searchBot" placeholder="@botusername">
+    <button class="primary" onclick="searchBot()">Search Bot</button>
+    <div id="searchResult"></div>
+  </div>
 </section>
 
-<section id="promotion" class="page">
-<div class="card">
-<h3>Promotion</h3>
-<p class="muted">Promotion tools and campaign information.</p>
-</div>
+<!-- SUPPORT -->
+<section class="page" id="support">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Account Support</h1><p class="muted">Send a message to Botworld Support.</p></div>
+  <div class="card">
+    <label>Your message</label>
+    <textarea id="supportMessage" placeholder="How can we help?"></textarea>
+    <button class="primary" onclick="sendSupport()">Send Message</button>
+  </div>
 </section>
 
-<section id="manual" class="page">
-<div class="card">
-<h3>Botworld Manual</h3>
-<p class="muted">1. Create your bot design.</p>
-<p class="muted">2. Create a Telegram bot using BotFather.</p>
-<p class="muted">3. Connect your bot using its API token inside the authorized connection process.</p>
-<p class="muted">4. Configure and manage your bot.</p>
-</div>
+<!-- PROMOTION -->
+<section class="page" id="promotion">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Promotion</h1><p class="muted">Help more people discover Botworld.</p></div>
+  <div class="card">
+    <p class="muted">Share Botworld with your friends and invite them to create their own Telegram bots.</p>
+    <button class="primary" onclick="shareBotworld()">Share Botworld</button>
+  </div>
 </section>
-</main>
+
+<!-- MANUAL -->
+<section class="page" id="manual">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Botworld Manual</h1><p class="muted">Basic instructions for using Botworld.</p></div>
+  <div class="card">
+    <h3>Creating a bot</h3>
+    <p class="muted">Create a bot through @BotFather, then connect it using the Create Bot section.</p>
+    <h3>Managing a bot</h3>
+    <p class="muted">Open your connected bot and send /admin to access its available admin commands.</p>
+    <h3>Premium</h3>
+    <p class="muted">Contact @Elior_plus for Premium membership information.</p>
+  </div>
+</section>
+
+<!-- ACCOUNT -->
+<section class="page" id="account">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>My Account</h1><p class="muted">Your Botworld account information.</p></div>
+  <div class="card" id="accountInfo">Loading account...</div>
+</section>
+
+<footer>BOTWORLD · Created by ELIOR</footer>
+</div>
+
+<div id="toast"></div>
 
 <script>
-const tg=window.Telegram?.WebApp;
-tg?.ready();
-tg?.expand();
+const tg = window.Telegram?.WebApp;
+const initData = tg?.initData || "";
 
-let currentUser=null;
-
-document.querySelectorAll("nav button").forEach(button=>{
-button.addEventListener("click",()=>{
-document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
-document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
-button.classList.add("active");
-document.getElementById(button.dataset.page).classList.add("active");
-});
-});
-
-function notice(message){
-document.getElementById("notice").textContent=message;
+if (tg) {
+  tg.ready();
+  tg.expand();
 }
 
-async function api(url,options={}){
-const response=await fetch(url,{
-...options,
-headers:{"Content-Type":"application/json",...(options.headers||{})}
-});
-const data=await response.json();
-if(!response.ok)throw new Error(data.error||"Request failed");
-return data;
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.style.display = "block";
+  setTimeout(() => el.style.display = "none", 2800);
 }
 
-async function loadDashboard(){
-try{
-if(!tg?.initData){
-notice("Open Botworld through its Telegram bot.");
-return;
-}
-notice("Telegram session detected. Dashboard is waiting for backend authentication.");
-document.getElementById("specialId").textContent="Authentication required";
-document.getElementById("premiumStatus").textContent="Not verified";
-document.getElementById("botCount").textContent="—";
-}catch(error){
-notice(error.message);
-}
+function toggleMenu() {
+  const nav = document.getElementById("nav");
+  nav.style.display = nav.style.display === "block" ? "none" : "block";
 }
 
-async function loadBots(){
-document.getElementById("botList").textContent=
-"Bot list requires authenticated backend access.";
+function showPage(page) {
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  document.getElementById(page).classList.add("active");
+  document.getElementById("nav").style.display = "none";
+
+  if (page === "mybots") loadBots();
+  if (page === "account") loadAccount();
 }
 
-function copyId(){
-const id=document.getElementById("specialId").textContent;
-if(id.startsWith("BW"))navigator.clipboard?.writeText(id);
+async function api(path, options = {}) {
+  if (!initData) {
+    throw new Error("Open this Mini App from the Botworld Telegram bot.");
+  }
+
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Telegram-Init-Data": initData,
+      ...(options.headers || {})
+    }
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || !data.ok) {
+    throw new Error(data.error || "Request failed.");
+  }
+
+  return data;
 }
 
-function prepareBot(){
-const description=document.getElementById("botDescription").value.trim();
-const result=document.getElementById("createResult");
-if(!description){
-result.textContent="Please describe your bot first.";
-return;
-}
-result.textContent="Your bot design request is ready. Secure backend creation is not connected yet.";
+async function loadDashboard() {
+  try {
+    const data = await api("/api/dashboard");
+
+    document.getElementById("specialId").textContent = data.special_id;
+    document.getElementById("activeBots").textContent = data.active_bots;
+    document.getElementById("totalBots").textContent = data.total_bots;
+    document.getElementById("deletedBots").textContent = data.deleted_bots;
+    document.getElementById("premiumStatus").textContent =
+      data.premium ? "Active" : "Free";
+
+    document.getElementById("premiumExpiry").textContent =
+      data.premium && data.premium_until
+        ? "Premium expires: " + new Date(data.premium_until).toLocaleString()
+        : "You are currently using a Free account.";
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
-function sendSupport(){
-const message=document.getElementById("supportMessage").value.trim();
-const result=document.getElementById("supportResult");
-if(!message){
-result.textContent="Enter a message first.";
-return;
+async function loadAccount() {
+  try {
+    const data = await api("/api/me");
+    const user = data.user;
+
+    document.getElementById("accountInfo").innerHTML = `
+      <p><span class="muted">Special ID</span><br><strong>${safe(user.special_id)}</strong></p>
+      <p><span class="muted">Name</span><br><strong>${safe(user.first_name || "User")}</strong></p>
+      <p><span class="muted">Username</span><br><strong>${safe(user.username ? "@" + user.username : "Not set")}</strong></p>
+      <p><span class="muted">Membership</span><br><strong>${user.premium ? "Premium" : "Free"}</strong></p>
+    `;
+  } catch (error) {
+    toast(error.message);
+  }
 }
-result.textContent="Support messaging requires backend authentication and is not connected yet.";
+
+async function loadBots() {
+  const list = document.getElementById("botList");
+  list.textContent = "Loading your bots...";
+
+  try {
+    const data = await api("/api/bots");
+
+    if (!data.bots.length) {
+      list.textContent = "You have not connected any bots yet.";
+      return;
+    }
+
+    list.innerHTML = "";
+
+    data.bots.forEach(bot => {
+      const item = document.createElement("div");
+      item.className = "bot";
+
+      const title = document.createElement("strong");
+      title.textContent = bot.name + " (@" + bot.username + ")";
+
+      const status = document.createElement("div");
+      status.className = "status";
+      status.textContent = bot.active ? "● Active" : "● Off";
+
+      const controls = document.createElement("div");
+      controls.className = "row";
+
+      const toggle = document.createElement("button");
+      toggle.className = "secondary";
+      toggle.textContent = bot.active ? "Turn Off" : "Turn On";
+      toggle.onclick = () => toggleBot(bot.id);
+
+      const remove = document.createElement("button");
+      remove.className = "danger";
+      remove.textContent = "Delete";
+      remove.onclick = () => deleteBot(bot.id);
+
+      controls.append(toggle, remove);
+      item.append(title, status, controls);
+      list.append(item);
+    });
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
+
+async function connectBot() {
+  const tokenInput = document.getElementById("botToken");
+  const button = document.getElementById("connectButton");
+  const result = document.getElementById("connectResult");
+  const token = tokenInput.value.trim();
+
+  if (!token) {
+    toast("Enter your BotFather token.");
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Validating token...";
+  result.textContent = "";
+
+  try {
+    button.textContent = "Identifying your bot...";
+    const data = await api("/api/bots/connect", {
+      method: "POST",
+      body: JSON.stringify({token})
+    });
+
+    tokenInput.value = "";
+    result.innerHTML = "";
+    const success = document.createElement("div");
+    success.className = "message";
+    success.textContent =
+      "Connection Successful! " + data.bot.name +
+      " (@" + data.bot.username + ") is now connected.";
+    result.append(success);
+
+    toast("Bot connected successfully.");
+    loadDashboard();
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Connect Bot";
+  }
+}
+
+async function toggleBot(id) {
+  try {
+    await api(`/api/bots/${id}/toggle`, {method: "POST"});
+    loadBots();
+    loadDashboard();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function deleteBot(id) {
+  if (!confirm("Are you sure you want to disconnect this bot from Botworld?")) {
+    return;
+  }
+
+  try {
+    await api(`/api/bots/${id}/delete`, {method: "POST"});
+    toast("Bot disconnected.");
+    loadBots();
+    loadDashboard();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function searchBot() {
+  const username = document.getElementById("searchBot").value.trim();
+  const result = document.getElementById("searchResult");
+
+  if (!username) {
+    toast("Enter a bot username.");
+    return;
+  }
+
+  result.textContent = "Searching...";
+
+  try {
+    const data = await api("/api/bots/search?q=" + encodeURIComponent(username));
+
+    if (!data.found) {
+      result.textContent = data.message;
+      return;
+    }
+
+    result.innerHTML = `
+      <div class="message">
+        <strong>${safe(data.bot.name)}</strong><br>
+        @${safe(data.bot.username)}<br>
+        Created by: ${safe(data.bot.created_by)}<br>
+        Status: ${data.bot.active ? "Active" : "Off"}<br>
+        Created: ${new Date(data.bot.created_at).toLocaleString()}
+      </div>
+    `;
+  } catch (error) {
+    result.textContent = error.message;
+  }
+}
+
+async function sendSupport() {
+  const input = document.getElementById("supportMessage");
+  const message = input.value.trim();
+
+  if (!message) {
+    toast("Write your message first.");
+    return;
+  }
+
+  try {
+    await api("/api/support", {
+      method: "POST",
+      body: JSON.stringify({message})
+    });
+
+    input.value = "";
+    toast("Your support message has been sent.");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function copyId() {
+  const id = document.getElementById("specialId").textContent;
+  if (id && id !== "Loading...") {
+    navigator.clipboard.writeText(id);
+    toast("Special ID copied.");
+  }
+}
+
+function contactSupport() {
+  openLink("https://t.me/Elior_plus");
+}
+
+function openLink(url) {
+  if (tg) tg.openTelegramLink(url);
+  else window.open(url, "_blank");
+}
+
+function shareBotworld() {
+  const url = "https://t.me/Botworld_bot";
+  const share = "https://t.me/share/url?url=" + encodeURIComponent(url);
+  openLink(share);
+}
+
+function safe(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
 }
 
 loadDashboard();
 </script>
 </body>
-    </html>
+          </html>
