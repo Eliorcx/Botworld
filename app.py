@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, send_from_directory
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import UniqueConstraint, Index
 from sqlalchemy.exc import IntegrityError
@@ -14,9 +14,13 @@ app = Flask(__name__, static_folder="static", static_url_path="/static")
 database_url = os.getenv("DATABASE_URL", "").strip()
 
 if database_url.startswith("postgres://"):
-    database_url = database_url.replace("postgres://", "postgresql+psycopg://", 1)
+    database_url = database_url.replace(
+        "postgres://", "postgresql+psycopg://", 1
+    )
 elif database_url.startswith("postgresql://"):
-    database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    database_url = database_url.replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
 
 app.config.update(
     SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
@@ -32,16 +36,20 @@ app.config.update(
 db = SQLAlchemy(app)
 
 
-# -------------------------
+# =========================
 # DATABASE MODELS
-# -------------------------
+# =========================
 
 class User(db.Model):
     __tablename__ = "users"
 
     id = db.Column(db.Integer, primary_key=True)
-    telegram_id = db.Column(db.BigInteger, unique=True, nullable=False, index=True)
-    special_id = db.Column(db.String(8), unique=True, nullable=False, index=True)
+    telegram_id = db.Column(
+        db.BigInteger, unique=True, nullable=False, index=True
+    )
+    special_id = db.Column(
+        db.String(8), unique=True, nullable=False, index=True
+    )
     username = db.Column(db.String(100))
     first_name = db.Column(db.String(150))
     premium_until = db.Column(db.DateTime(timezone=True))
@@ -67,10 +75,14 @@ class CreatedBot(db.Model):
     __tablename__ = "created_bots"
 
     id = db.Column(db.Integer, primary_key=True)
-    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    owner_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
     bot_id = db.Column(db.BigInteger, unique=True, nullable=False)
     bot_name = db.Column(db.String(150), nullable=False)
-    bot_username = db.Column(db.String(100), unique=True, nullable=False)
+    bot_username = db.Column(
+        db.String(100), unique=True, nullable=False
+    )
     encrypted_token = db.Column(db.Text, nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     is_deleted = db.Column(db.Boolean, default=False, nullable=False)
@@ -94,16 +106,14 @@ class BotConfiguration(db.Model):
         nullable=False,
     )
     configuration = db.Column(db.JSON, default=dict, nullable=False)
-    premium_configuration = db.Column(db.JSON, default=dict, nullable=False)
+    premium_configuration = db.Column(
+        db.JSON, default=dict, nullable=False
+    )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
-
-    bot = db.relationship("CreatedBot", backref=db.backref(
-        "configuration_record", uselist=False
-    ))
 
 
 class BotAdmin(db.Model):
@@ -190,7 +200,9 @@ class BotTask(db.Model):
 class BotChannel(db.Model):
     __tablename__ = "bot_channels"
     __table_args__ = (
-        UniqueConstraint("bot_id", "channel_type", name="uq_bot_channel_type"),
+        UniqueConstraint(
+            "bot_id", "channel_type", name="uq_bot_channel_type"
+        ),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -224,7 +236,9 @@ class SupportMessage(db.Model):
 class Referral(db.Model):
     __tablename__ = "referrals"
     __table_args__ = (
-        UniqueConstraint("bot_id", "referred_telegram_id", name="uq_referral"),
+        UniqueConstraint(
+            "bot_id", "referred_telegram_id", name="uq_referral"
+        ),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -262,22 +276,32 @@ class AppSetting(db.Model):
     __tablename__ = "app_settings"
 
     id = db.Column(db.Integer, primary_key=True)
-    setting_key = db.Column(db.String(100), unique=True, nullable=False)
+    setting_key = db.Column(
+        db.String(100), unique=True, nullable=False
+    )
     setting_value = db.Column(db.JSON, nullable=False)
 
 
-Index("ix_withdrawal_bot_status", Withdrawal.bot_id, Withdrawal.status)
+Index(
+    "ix_withdrawal_bot_status",
+    Withdrawal.bot_id,
+    Withdrawal.status,
+)
 Index("ix_support_recipient", SupportMessage.recipient_telegram_id)
 
 
-# -------------------------
-# SECURITY HELPERS
-# -------------------------
+# =========================
+# TOKEN ENCRYPTION
+# =========================
 
 def get_cipher():
     key = os.getenv("FERNET_KEY", "").strip()
+
     if not key:
-        raise RuntimeError("FERNET_KEY is missing from environment variables.")
+        raise RuntimeError(
+            "FERNET_KEY is missing from environment variables."
+        )
+
     return Fernet(key.encode())
 
 
@@ -289,18 +313,23 @@ def decrypt_token(encrypted_token):
     return get_cipher().decrypt(encrypted_token.encode()).decode()
 
 
+# =========================
+# SPECIAL USER ID
+# =========================
+
 def generate_special_id():
     for _ in range(20):
         candidate = "BW" + str(secrets.randbelow(900000) + 100000)
+
         if not User.query.filter_by(special_id=candidate).first():
             return candidate
 
     raise RuntimeError("Could not generate a unique Botworld ID.")
 
 
-# -------------------------
+# =========================
 # ROUTES
-# -------------------------
+# =========================
 
 @app.get("/")
 def home():
@@ -311,13 +340,16 @@ def home():
 def health():
     try:
         db.session.execute(db.text("SELECT 1"))
+
         return jsonify({
             "status": "ok",
             "database": "connected",
             "service": "Botworld",
         }), 200
+
     except Exception:
         db.session.rollback()
+
         return jsonify({
             "status": "error",
             "database": "unavailable",
@@ -333,6 +365,10 @@ def api_status():
     }), 200
 
 
+# =========================
+# ERROR HANDLERS
+# =========================
+
 @app.errorhandler(404)
 def not_found(_error):
     return jsonify({"error": "Not found"}), 404
@@ -346,20 +382,29 @@ def method_not_allowed(_error):
 @app.errorhandler(IntegrityError)
 def database_conflict(_error):
     db.session.rollback()
-    return jsonify({"error": "A record with those details already exists."}), 409
+
+    return jsonify({
+        "error": "A record with those details already exists."
+    }), 409
 
 
 @app.errorhandler(500)
 def server_error(_error):
     db.session.rollback()
+
     return jsonify({"error": "Internal server error"}), 500
 
 
-# Create tables for the initial installation.
-# Future schema changes must use Flask-Migrate migrations.
+# =========================
+# INITIAL DATABASE SETUP
+# =========================
+
 with app.app_context():
     db.create_all()
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")))
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "5000")),
+    )
