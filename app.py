@@ -1,15 +1,24 @@
 import os
+import re
+import json
+import hmac
+import hashlib
 import secrets
-from datetime import datetime, timezone
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from functools import wraps
 
-from cryptography.fernet import Fernet
-from flask import Flask, jsonify, send_from_directory
+import requests
+from flask import Flask, jsonify, request, send_from_directory
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import UniqueConstraint, Index
-from sqlalchemy.exc import IntegrityError
+from cryptography.fernet import Fernet, InvalidToken
 
 
-app = Flask(__name__, static_folder="static", static_url_path="/static")
+# --------------------------------------------------
+# APP CONFIGURATION
+# --------------------------------------------------
+
+app = Flask(__name__, static_folder="static", static_url_path="")
 
 database_url = os.getenv("DATABASE_URL", "").strip()
 
@@ -17,46 +26,48 @@ if database_url.startswith("postgres://"):
     database_url = database_url.replace(
         "postgres://", "postgresql+psycopg://", 1
     )
-elif database_url.startswith("postgresql://"):
+
+if database_url.startswith("postgresql://"):
     database_url = database_url.replace(
         "postgresql://", "postgresql+psycopg://", 1
     )
 
-app.config.update(
-    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
-    SQLALCHEMY_DATABASE_URI=database_url or "sqlite:///botworld_dev.db",
-    SQLALCHEMY_TRACK_MODIFICATIONS=False,
-    SQLALCHEMY_ENGINE_OPTIONS={
-        "pool_pre_ping": True,
-        "pool_recycle": 300,
-    },
-    JSON_SORT_KEYS=False,
-)
+app.config["SQLALCHEMY_DATABASE_URI"] = database_url or "sqlite:///botworld.db"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
+
+if not app.config["SECRET_KEY"]:
+    raise RuntimeError("SECRET_KEY must be configured in Render.")
 
 db = SQLAlchemy(app)
 
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+OWNER_ID = os.getenv("OWNER_TELEGRAM_ID", "").strip()
+MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "Elior_plus").strip()
 
-# =========================
+FERNET_KEY = os.getenv("FERNET_KEY", "").strip()
+
+if not FERNET_KEY:
+    raise RuntimeError("FERNET_KEY must be configured in Render.")
+
+cipher = Fernet(FERNET_KEY.encode())
+
+
+# --------------------------------------------------
 # DATABASE MODELS
-# =========================
+# --------------------------------------------------
 
 class User(db.Model):
-    __tablename__ = "users"
-
     id = db.Column(db.Integer, primary_key=True)
-    telegram_id = db.Column(
-        db.BigInteger, unique=True, nullable=False, index=True
-    )
-    special_id = db.Column(
-        db.String(8), unique=True, nullable=False, index=True
-    )
+    telegram_id = db.Column(db.BigInteger, unique=True, nullable=False)
+    special_id = db.Column(db.String(8), unique=True, nullable=False)
     username = db.Column(db.String(100))
     first_name = db.Column(db.String(150))
     premium_until = db.Column(db.DateTime(timezone=True))
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
+        default=lambda: datetime.now(timezone.utc)
     )
 
     @property
@@ -72,339 +83,567 @@ class User(db.Model):
 
 
 class CreatedBot(db.Model):
-    __tablename__ = "created_bots"
-
     id = db.Column(db.Integer, primary_key=True)
-    owner_id = db.Column(
-        db.Integer, db.ForeignKey("users.id"), nullable=False
-    )
     bot_id = db.Column(db.BigInteger, unique=True, nullable=False)
-    bot_name = db.Column(db.String(150), nullable=False)
-    bot_username = db.Column(
-        db.String(100), unique=True, nullable=False
-    )
+    name = db.Column(db.String(150), nullable=False)
+    username = db.Column(db.String(100), nullable=False)
     encrypted_token = db.Column(db.Text, nullable=False)
-    is_active = db.Column(db.Boolean, default=True, nullable=False)
-    is_deleted = db.Column(db.Boolean, default=False, nullable=False)
+    owner_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    active = db.Column(db.Boolean, default=True)
+    deleted = db.Column(db.Boolean, default=False)
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
+        default=lambda: datetime.now(timezone.utc)
     )
 
     owner = db.relationship("User", backref="created_bots")
 
 
 class BotConfiguration(db.Model):
-    __tablename__ = "bot_configurations"
-
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        unique=True,
-        nullable=False,
+        db.Integer, db.ForeignKey("created_bot.id"), unique=True
     )
-    configuration = db.Column(db.JSON, default=dict, nullable=False)
-    premium_configuration = db.Column(
-        db.JSON, default=dict, nullable=False
-    )
+    settings = db.Column(db.JSON, default=dict)
     updated_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc)
     )
 
 
 class BotAdmin(db.Model):
-    __tablename__ = "bot_admins"
-    __table_args__ = (
-        UniqueConstraint("bot_id", "telegram_id", name="uq_bot_admin"),
-    )
-
     id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"))
     telegram_id = db.Column(db.BigInteger, nullable=False)
-    username = db.Column(db.String(100))
-    permissions = db.Column(db.JSON, default=dict, nullable=False)
+    permissions = db.Column(db.JSON, default=dict)
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(timezone.utc)
     )
-
-
-class UserBalance(db.Model):
-    __tablename__ = "user_balances"
-    __table_args__ = (
-        UniqueConstraint("bot_id", "telegram_id", name="uq_user_balance"),
-    )
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    telegram_id = db.Column(db.BigInteger, nullable=False)
-    balance = db.Column(db.Numeric(18, 2), default=0, nullable=False)
-    updated_at = db.Column(
-        db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
-    )
-
-
-class Withdrawal(db.Model):
-    __tablename__ = "withdrawals"
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    telegram_id = db.Column(db.BigInteger, nullable=False)
-    amount_requested = db.Column(db.Numeric(18, 2), nullable=False)
-    fee = db.Column(db.Numeric(18, 2), default=0, nullable=False)
-    amount_paid = db.Column(db.Numeric(18, 2), nullable=False)
-    status = db.Column(db.String(20), default="pending", nullable=False)
-    payment_reference = db.Column(db.String(200))
-    decline_reason = db.Column(db.Text)
-    created_at = db.Column(
-        db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-    )
-    decided_at = db.Column(db.DateTime(timezone=True))
-
-
-class BotTask(db.Model):
-    __tablename__ = "bot_tasks"
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    title = db.Column(db.String(200), nullable=False)
-    description = db.Column(db.Text)
-    target_url = db.Column(db.Text)
-    reward = db.Column(db.Numeric(18, 2), default=0, nullable=False)
-    is_active = db.Column(db.Boolean, default=True, nullable=False)
-
-
-class BotChannel(db.Model):
-    __tablename__ = "bot_channels"
-    __table_args__ = (
-        UniqueConstraint(
-            "bot_id", "channel_type", name="uq_bot_channel_type"
-        ),
-    )
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    channel_type = db.Column(db.String(40), nullable=False)
-    channel_username = db.Column(db.String(150))
-    channel_url = db.Column(db.Text)
-    is_required = db.Column(db.Boolean, default=False, nullable=False)
 
 
 class SupportMessage(db.Model):
-    __tablename__ = "support_messages"
-
     id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(db.Integer, db.ForeignKey("created_bots.id"))
-    sender_telegram_id = db.Column(db.BigInteger, nullable=False)
-    recipient_telegram_id = db.Column(db.BigInteger, nullable=False)
-    message_text = db.Column(db.Text, nullable=False)
-    support_type = db.Column(db.String(30), nullable=False)
-    is_read = db.Column(db.Boolean, default=False, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"))
+    message = db.Column(db.Text, nullable=False)
+    reply = db.Column(db.Text)
+    is_read = db.Column(db.Boolean, default=False)
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-    )
-
-
-class Referral(db.Model):
-    __tablename__ = "referrals"
-    __table_args__ = (
-        UniqueConstraint(
-            "bot_id", "referred_telegram_id", name="uq_referral"
-        ),
-    )
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    referrer_telegram_id = db.Column(db.BigInteger, nullable=False)
-    referred_telegram_id = db.Column(db.BigInteger, nullable=False)
-    reward_paid = db.Column(db.Boolean, default=False, nullable=False)
-    created_at = db.Column(
-        db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-    )
-
-
-class BotBackup(db.Model):
-    __tablename__ = "bot_backups"
-
-    id = db.Column(db.Integer, primary_key=True)
-    bot_id = db.Column(
-        db.Integer,
-        db.ForeignKey("created_bots.id"),
-        nullable=False,
-    )
-    backup_data = db.Column(db.JSON, nullable=False)
-    created_at = db.Column(
-        db.DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(timezone.utc)
     )
 
 
 class AppSetting(db.Model):
-    __tablename__ = "app_settings"
-
     id = db.Column(db.Integer, primary_key=True)
-    setting_key = db.Column(
-        db.String(100), unique=True, nullable=False
-    )
-    setting_value = db.Column(db.JSON, nullable=False)
+    key = db.Column(db.String(100), unique=True, nullable=False)
+    value = db.Column(db.JSON)
 
 
-Index(
-    "ix_withdrawal_bot_status",
-    Withdrawal.bot_id,
-    Withdrawal.status,
-)
-Index("ix_support_recipient", SupportMessage.recipient_telegram_id)
+# --------------------------------------------------
+# GENERAL HELPERS
+# --------------------------------------------------
+
+def utcnow():
+    return datetime.now(timezone.utc)
 
 
-# =========================
-# TOKEN ENCRYPTION
-# =========================
+def generate_special_id():
+    for _ in range(100):
+        special_id = "BW" + str(secrets.randbelow(900000) + 100000)
+        if not User.query.filter_by(special_id=special_id).first():
+            return special_id
 
-def get_cipher():
-    key = os.getenv("FERNET_KEY", "").strip()
-
-    if not key:
-        raise RuntimeError(
-            "FERNET_KEY is missing from environment variables."
-        )
-
-    return Fernet(key.encode())
+    raise RuntimeError("Could not generate a unique user ID.")
 
 
 def encrypt_token(token):
-    return get_cipher().encrypt(token.encode()).decode()
+    return cipher.encrypt(token.encode()).decode()
 
 
-def decrypt_token(encrypted_token):
-    return get_cipher().decrypt(encrypted_token.encode()).decode()
+def decrypt_token(token):
+    try:
+        return cipher.decrypt(token.encode()).decode()
+    except InvalidToken:
+        raise ValueError("Stored bot token cannot be decrypted.")
 
 
-# =========================
-# SPECIAL USER ID
-# =========================
+def telegram_request(method, token=None, payload=None):
+    token = token or BOT_TOKEN
 
-def generate_special_id():
-    for _ in range(20):
-        candidate = "BW" + str(secrets.randbelow(900000) + 100000)
+    if not token:
+        raise RuntimeError("Telegram bot token is not configured.")
 
-        if not User.query.filter_by(special_id=candidate).first():
-            return candidate
+    response = requests.post(
+        f"https://api.telegram.org/bot{token}/{method}",
+        json=payload or {},
+        timeout=20
+    )
 
-    raise RuntimeError("Could not generate a unique Botworld ID.")
+    response.raise_for_status()
+    data = response.json()
+
+    if not data.get("ok"):
+        raise ValueError(data.get("description", "Telegram request failed."))
+
+    return data["result"]
 
 
-# =========================
-# ROUTES
-# =========================
+def verify_telegram_init_data(init_data):
+    if not BOT_TOKEN or not init_data:
+        return None
+
+    try:
+        parsed = dict(urllib.parse.parse_qsl(
+            init_data, keep_blank_values=True
+        ))
+
+        received_hash = parsed.pop("hash", None)
+        if not received_hash:
+            return None
+
+        auth_date = int(parsed.get("auth_date", "0"))
+
+        if auth_date <= 0:
+            return None
+
+        if abs(int(datetime.now(timezone.utc).timestamp()) - auth_date) > 86400:
+            return None
+
+        data_check_string = "\n".join(
+            f"{key}={value}" for key, value in sorted(parsed.items())
+        )
+
+        secret_key = hmac.new(
+            b"WebAppData",
+            BOT_TOKEN.encode(),
+            hashlib.sha256
+        ).digest()
+
+        calculated_hash = hmac.new(
+            secret_key,
+            data_check_string.encode(),
+            hashlib.sha256
+        ).hexdigest()
+
+        if not hmac.compare_digest(calculated_hash, received_hash):
+            return None
+
+        user_data = json.loads(parsed.get("user", "{}"))
+
+        if not user_data.get("id"):
+            return None
+
+        return user_data
+
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def get_authenticated_user():
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    telegram_user = verify_telegram_init_data(init_data)
+
+    if not telegram_user:
+        return None
+
+    user = User.query.filter_by(
+        telegram_id=int(telegram_user["id"])
+    ).first()
+
+    if not user:
+        user = User(
+            telegram_id=int(telegram_user["id"]),
+            special_id=generate_special_id(),
+            username=telegram_user.get("username"),
+            first_name=telegram_user.get("first_name", "User")
+        )
+        db.session.add(user)
+        db.session.commit()
+    else:
+        user.username = telegram_user.get("username")
+        user.first_name = telegram_user.get("first_name", user.first_name)
+        db.session.commit()
+
+    return user
+
+
+def require_user(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        user = get_authenticated_user()
+
+        if not user:
+            return jsonify({
+                "ok": False,
+                "error": "Telegram authentication failed."
+            }), 401
+
+        return function(user, *args, **kwargs)
+
+    return wrapper
+
+
+def require_premium(user):
+    if not user.is_premium:
+        return jsonify({
+            "ok": False,
+            "error": "An active Premium membership is required."
+        }), 403
+
+    return None
+
+
+def bot_to_dict(bot):
+    return {
+        "id": bot.id,
+        "name": bot.name,
+        "username": bot.username,
+        "active": bot.active,
+        "created_at": bot.created_at.isoformat(),
+        "deleted": bot.deleted
+    }
+
+
+# --------------------------------------------------
+# WEBSITE
+# --------------------------------------------------
 
 @app.get("/")
 def home():
-    return send_from_directory(app.static_folder, "index.html")
+    return send_from_directory("static", "index.html")
 
 
 @app.get("/health")
 def health():
-    try:
-        db.session.execute(db.text("SELECT 1"))
-
-        return jsonify({
-            "status": "ok",
-            "database": "connected",
-            "service": "Botworld",
-        }), 200
-
-    except Exception:
-        db.session.rollback()
-
-        return jsonify({
-            "status": "error",
-            "database": "unavailable",
-            "service": "Botworld",
-        }), 503
+    return jsonify({"ok": True, "service": "Botworld"})
 
 
 @app.get("/api/status")
-def api_status():
+def status():
     return jsonify({
+        "ok": True,
         "service": "Botworld",
-        "status": "running",
-    }), 200
+        "database": "configured",
+        "mini_app": bool(MINI_APP_URL)
+    })
 
 
-# =========================
-# ERROR HANDLERS
-# =========================
+# --------------------------------------------------
+# AUTHENTICATION AND DASHBOARD
+# --------------------------------------------------
 
-@app.errorhandler(404)
-def not_found(_error):
-    return jsonify({"error": "Not found"}), 404
+@app.get("/api/me")
+@require_user
+def get_me(user):
+    return jsonify({
+        "ok": True,
+        "user": {
+            "special_id": user.special_id,
+            "username": user.username,
+            "first_name": user.first_name,
+            "premium": user.is_premium,
+            "premium_until": (
+                user.premium_until.isoformat()
+                if user.premium_until else None
+            )
+        }
+    })
 
 
-@app.errorhandler(405)
-def method_not_allowed(_error):
-    return jsonify({"error": "Method not allowed"}), 405
-
-
-@app.errorhandler(IntegrityError)
-def database_conflict(_error):
-    db.session.rollback()
+@app.get("/api/dashboard")
+@require_user
+def dashboard(user):
+    bots = CreatedBot.query.filter_by(
+        owner_id=user.id,
+        deleted=False
+    ).all()
 
     return jsonify({
-        "error": "A record with those details already exists."
-    }), 409
+        "ok": True,
+        "special_id": user.special_id,
+        "premium": user.is_premium,
+        "premium_until": (
+            user.premium_until.isoformat()
+            if user.premium_until else None
+        ),
+        "active_bots": sum(1 for bot in bots if bot.active),
+        "total_bots": len(bots),
+        "deleted_bots": CreatedBot.query.filter_by(
+            owner_id=user.id,
+            deleted=True
+        ).count()
+    })
 
 
-@app.errorhandler(500)
-def server_error(_error):
-    db.session.rollback()
+# --------------------------------------------------
+# MY BOTS
+# --------------------------------------------------
 
-    return jsonify({"error": "Internal server error"}), 500
+@app.get("/api/bots")
+@require_user
+def my_bots(user):
+    bots = CreatedBot.query.filter_by(
+        owner_id=user.id,
+        deleted=False
+    ).order_by(CreatedBot.created_at.desc()).all()
+
+    return jsonify({
+        "ok": True,
+        "bots": [bot_to_dict(bot) for bot in bots]
+    })
 
 
-# =========================
-# INITIAL DATABASE SETUP
-# =========================
+@app.get("/api/bots/<int:bot_id>")
+@require_user
+def bot_details(user, bot_id):
+    bot = CreatedBot.query.filter_by(
+        id=bot_id,
+        owner_id=user.id,
+        deleted=False
+    ).first()
+
+    if not bot:
+        return jsonify({"ok": False, "error": "Bot not found."}), 404
+
+    return jsonify({
+        "ok": True,
+        "bot": bot_to_dict(bot)
+    })
+
+
+@app.post("/api/bots/connect")
+@require_user
+def connect_bot(user):
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token", "")).strip()
+
+    if not token or len(token) > 200:
+        return jsonify({
+            "ok": False,
+            "error": "Enter a valid BotFather API token."
+        }), 400
+
+    try:
+        telegram_bot = telegram_request("getMe", token=token)
+    except Exception:
+        return jsonify({
+            "ok": False,
+            "error": "Telegram could not validate this bot token."
+        }), 400
+
+    existing = CreatedBot.query.filter_by(
+        bot_id=int(telegram_bot["id"])
+    ).first()
+
+    if existing:
+        return jsonify({
+            "ok": False,
+            "error": "This bot is already registered."
+        }), 409
+
+    bot = CreatedBot(
+        bot_id=int(telegram_bot["id"]),
+        name=telegram_bot.get("first_name", "Bot"),
+        username=telegram_bot["username"],
+        encrypted_token=encrypt_token(token),
+        owner_id=user.id
+    )
+
+    db.session.add(bot)
+    db.session.flush()
+
+    db.session.add(BotConfiguration(
+        bot_id=bot.id,
+        settings={}
+    ))
+
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "message": "Bot connected successfully.",
+        "bot": bot_to_dict(bot)
+    })
+
+
+@app.post("/api/bots/<int:bot_id>/toggle")
+@require_user
+def toggle_bot(user, bot_id):
+    bot = CreatedBot.query.filter_by(
+        id=bot_id,
+        owner_id=user.id,
+        deleted=False
+    ).first()
+
+    if not bot:
+        return jsonify({"ok": False, "error": "Bot not found."}), 404
+
+    bot.active = not bot.active
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "active": bot.active
+    })
+
+
+@app.post("/api/bots/<int:bot_id>/delete")
+@require_user
+def delete_bot(user, bot_id):
+    bot = CreatedBot.query.filter_by(
+        id=bot_id,
+        owner_id=user.id,
+        deleted=False
+    ).first()
+
+    if not bot:
+        return jsonify({"ok": False, "error": "Bot not found."}), 404
+
+    bot.deleted = True
+    bot.active = False
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "message": "Bot disconnected from Botworld."
+    })
+
+
+# --------------------------------------------------
+# START BOT SEARCH
+# --------------------------------------------------
+
+@app.get("/api/bots/search")
+@require_user
+def search_bot(user):
+    query = request.args.get("q", "").strip().lstrip("@")
+
+    if not query:
+        return jsonify({"ok": False, "error": "Enter a bot username."}), 400
+
+    bot = CreatedBot.query.filter(
+        db.func.lower(CreatedBot.username) == query.lower(),
+        CreatedBot.deleted.is_(False)
+    ).first()
+
+    if not bot:
+        return jsonify({
+            "ok": True,
+            "found": False,
+            "message": "This bot was not created by Botworld."
+        })
+
+    return jsonify({
+        "ok": True,
+        "found": True,
+        "bot": {
+            "name": bot.name,
+            "username": bot.username,
+            "created_by": bot.owner.username or bot.owner.special_id,
+            "created_at": bot.created_at.isoformat(),
+            "active": bot.active
+        }
+    })
+
+
+# --------------------------------------------------
+# SUPPORT
+# --------------------------------------------------
+
+@app.post("/api/support")
+@require_user
+def send_support_message(user):
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", "")).strip()
+
+    if not message or len(message) > 4000:
+        return jsonify({
+            "ok": False,
+            "error": "Enter a message of up to 4000 characters."
+        }), 400
+
+    support_message = SupportMessage(
+        user_id=user.id,
+        message=message
+    )
+
+    db.session.add(support_message)
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "message": "Your message has been sent to Botworld Support."
+    })
+
+
+# --------------------------------------------------
+# OWNER API
+# --------------------------------------------------
+
+def is_owner(user):
+    return bool(OWNER_ID) and str(user.telegram_id) == OWNER_ID
+
+
+@app.get("/api/owner/messages")
+@require_user
+def owner_messages(user):
+    if not is_owner(user):
+        return jsonify({"ok": False, "error": "Access denied."}), 403
+
+    messages = SupportMessage.query.filter_by(
+        bot_id=None
+    ).order_by(SupportMessage.created_at.desc()).limit(100).all()
+
+    return jsonify({
+        "ok": True,
+        "messages": [{
+            "id": message.id,
+            "user_id": message.user_id,
+            "message": message.message,
+            "reply": message.reply,
+            "is_read": message.is_read,
+            "created_at": message.created_at.isoformat()
+        } for message in messages]
+    })
+
+
+@app.post("/api/owner/messages/<int:message_id>/reply")
+@require_user
+def owner_reply(user, message_id):
+    if not is_owner(user):
+        return jsonify({"ok": False, "error": "Access denied."}), 403
+
+    data = request.get_json(silent=True) or {}
+    reply = str(data.get("reply", "")).strip()
+
+    if not reply or len(reply) > 4000:
+        return jsonify({"ok": False, "error": "Invalid reply."}), 400
+
+    message = db.session.get(SupportMessage, message_id)
+
+    if not message or message.bot_id is not None:
+        return jsonify({"ok": False, "error": "Message not found."}), 404
+
+    message.reply = reply
+    message.is_read = True
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "message": "Reply saved."
+    })
+
+
+# --------------------------------------------------
+# DATABASE INITIALIZATION
+# --------------------------------------------------
 
 with app.app_context():
     db.create_all()
 
 
 if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", "5000")),
-    )
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
