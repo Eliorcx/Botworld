@@ -3,74 +3,55 @@ import logging
 from datetime import datetime, timezone
 
 from telegram import (
-    Update,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    WebAppInfo,
+    Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 )
+from telegram.error import TelegramError
 from telegram.ext import (
-    ApplicationBuilder,
-    CommandHandler,
-    CallbackQueryHandler,
-    ContextTypes,
+    ApplicationBuilder, CommandHandler, CallbackQueryHandler,
+    ContextTypes, MessageHandler, filters
 )
 
 from app import (
-    app,
-    db,
-    User,
-    CreatedBot,
-    OWNER_ID,
-    MINI_APP_URL,
-    SUPPORT_USERNAME,
-    generate_special_id,
+    app, db, User, CreatedBot, AppSetting, OWNER_ID,
+    MINI_APP_URL, SUPPORT_USERNAME, generate_special_id
 )
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
-
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
+CHANNELS = [
+    ("Developer Updates", "@Elior_updates", "https://t.me/Elior_updates"),
+    ("Official Channel", "@Bot_world_officials", "https://t.me/Bot_world_officials"),
+]
 
 
 def main_menu():
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("👤 My Account", callback_data="account"),
-            InlineKeyboardButton("🤖 Create Bot", callback_data="create"),
-        ],
-        [
-            InlineKeyboardButton("📂 My Bots", callback_data="mybots"),
-            InlineKeyboardButton("💎 Premium", callback_data="premium"),
-        ],
-        [
-            InlineKeyboardButton("📊 Statistics", callback_data="stats"),
-            InlineKeyboardButton("📢 Promotion", callback_data="promotion"),
-        ],
-        [
-            InlineKeyboardButton("💬 Support", callback_data="support"),
-        ],
+        [InlineKeyboardButton("👤 My Account", callback_data="account")],
+        [InlineKeyboardButton("🤖 Create Bot", callback_data="create")],
+        [InlineKeyboardButton("📂 My Bots", callback_data="mybots")],
+        [InlineKeyboardButton("⭐ Premium", callback_data="premium")],
+        [InlineKeyboardButton("📊 Statistics", callback_data="stats")],
+        [InlineKeyboardButton("💬 Support", callback_data="support")],
+        [InlineKeyboardButton("📢 Promotion", callback_data="promotion")],
     ])
 
 
 def mini_app_button():
-    if MINI_APP_URL:
-        return InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                "🚀 Open Botworld Mini App",
-                web_app=WebAppInfo(url=MINI_APP_URL)
-            )
-        ]])
-
-    return None
+    if not MINI_APP_URL:
+        return None
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(
+            "🛠 Open Mini App (Owner Testing)",
+            web_app=WebAppInfo(url=MINI_APP_URL)
+        )
+    ]])
 
 
 def get_or_create_user(telegram_user):
-    user = User.query.filter_by(
-        telegram_id=telegram_user.id
-    ).first()
-
+    user = User.query.filter_by(telegram_id=telegram_user.id).first()
     if not user:
         user = User(
             telegram_id=telegram_user.id,
@@ -82,178 +63,205 @@ def get_or_create_user(telegram_user):
     else:
         user.username = telegram_user.username
         user.first_name = telegram_user.first_name or "User"
-
     db.session.commit()
     return user
 
 
 def is_premium(user):
-    if not user.premium_until:
-        return False
-
     expiry = user.premium_until
+    if not expiry:
+        return False
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
-
     return expiry > datetime.now(timezone.utc)
+
+
+def start_count(telegram_id):
+    key = f"creator_start_count:{telegram_id}"
+    row = AppSetting.query.filter_by(key=key).first()
+    count = int(row.value or 0) if row else 0
+    if row:
+        row.value = count + 1
+    else:
+        db.session.add(AppSetting(key=key, value=1))
+    db.session.commit()
+    return count + 1
+
+
+def channel_keyboard():
+    rows = [
+        [InlineKeyboardButton(f"Join {name}", url=url)]
+        for name, _chat, url in CHANNELS
+    ]
+    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="verify_channels")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def membership_ok(context, telegram_id):
+    for _name, chat, _url in CHANNELS:
+        try:
+            member = await context.bot.get_chat_member(chat_id=chat, user_id=telegram_id)
+            if member.status in ("left", "kicked"):
+                return False
+            if member.status == "restricted" and not getattr(member, "is_member", False):
+                return False
+        except TelegramError:
+            logging.exception("Could not verify channel membership for %s", chat)
+            return False
+    return True
+
+
+async def show_channel_gate(message):
+    await message.reply_text(
+        "📢 BOT WORLD CHANNELS\n\n"
+        "Kindly join both compulsory channels, then tap I've Joined.",
+        reply_markup=channel_keyboard(),
+    )
+
+
+async def show_main_menu(message, user):
+    await message.reply_text(
+        f"👋 Welcome to BOT WORLD, {user.first_name}!\n\n"
+        "Create and manage your own Telegram bots. Choose an option:",
+        reply_markup=main_menu(),
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with app.app_context():
         user = get_or_create_user(update.effective_user)
-
-        await update.message.reply_text(
-            f"👋 Welcome to Botworld, {user.first_name}!\n\n"
-            "Create and manage your own Telegram bots.\n\n"
-            "Choose an option below:",
-            reply_markup=main_menu(),
-        )
+        count = start_count(update.effective_user.id)
+        if count == 1:
+            await update.message.reply_text(
+                "Welcome to BOT WORLD! Your creator account has been registered.\n\n"
+                "Send /start again to continue."
+            )
+            return
+        if not await membership_ok(context, update.effective_user.id):
+            await show_channel_gate(update.message)
+            return
+        await show_main_menu(update.message, user)
 
 
 async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     telegram_id = str(update.effective_user.id)
-
     if telegram_id == OWNER_ID:
+        markup = mini_app_button()
         await update.message.reply_text(
-            "👑 Owner Admin Panel\n\n"
-            "Open the Mini App to manage Botworld.",
-            reply_markup=mini_app_button(),
+            "👑 BOT WORLD PLATFORM OWNER PANEL\n\n"
+            "Owner-only Mini App testing access.",
+            reply_markup=markup,
         )
         return
-
-    with app.app_context():
-        user = User.query.filter_by(
-            telegram_id=update.effective_user.id
-        ).first()
-
-        if user and is_premium(user):
-            await update.message.reply_text(
-                "💎 Your Premium Admin Panel is available in the Mini App.",
-                reply_markup=mini_app_button(),
-            )
-        else:
-            await update.message.reply_text(
-                "Your bot's Admin Panel is opened inside the bot you created.\n\n"
-                "Open your created bot and send /admin."
-            )
+    await update.message.reply_text(
+        "The admin panel for your created bot is opened inside that bot.\n\n"
+        "Open your own created bot and send /admin."
+    )
 
 
-async def menu_callback(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-
     with app.app_context():
         user = get_or_create_user(query.from_user)
-
-        if query.data == "account":
+        if query.data == "verify_channels":
+            if not await membership_ok(context, query.from_user.id):
+                await query.edit_message_text(
+                    "Kindly join all channels first, then tap I've Joined.",
+                    reply_markup=channel_keyboard(),
+                )
+                return
             await query.edit_message_text(
-                "👤 MY ACCOUNT\n\n"
-                f"Name: {user.first_name}\n"
-                f"Username: @{user.username if user.username else 'Not set'}\n"
-                f"Botworld ID: {user.special_id}\n"
-                f"Premium: {'Active' if is_premium(user) else 'Inactive'}",
+                f"👋 Welcome to BOT WORLD, {user.first_name}!\n\n"
+                "Choose an option below:",
                 reply_markup=main_menu(),
             )
-
+        elif query.data == "account":
+            active = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
+            deleted = CreatedBot.query.filter_by(owner_id=user.id, deleted=True).count()
+            plan = "Premium" if is_premium(user) else "Free"
+            expiry = user.premium_until
+            expiry_text = expiry.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if expiry else "Not active"
+            await query.edit_message_text(
+                "👤 MY ACCOUNT\n\n"
+                f"Special User ID: {user.special_id}\n"
+                f"Telegram ID: {user.telegram_id}\n"
+                f"Active Bots: {active}\n"
+                f"Deleted Bots: {deleted}\n"
+                f"Account Plan: {plan}\n"
+                f"Premium Expiry: {expiry_text}",
+            )
         elif query.data == "create":
             await query.edit_message_text(
                 "🤖 CREATE BOT\n\n"
-                "Open the Botworld Mini App to begin creating your bot.\n\n"
-                "Describe what your bot should do. You can provide its "
-                "BotFather token securely inside the Mini App.",
-                reply_markup=mini_app_button(),
+                "1. Open @BotFather and create your Telegram bot.\n"
+                "2. Copy the API token BotFather gives you.\n"
+                "3. Return here and use the Connect Your Bot Token button.\n\n"
+                "Token connection is being added to the creator workflow.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("🤖 Open @BotFather", url="https://t.me/BotFather")
+                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
             )
-
         elif query.data == "mybots":
-            bots = CreatedBot.query.filter_by(
-                owner_id=user.id,
-                deleted=False
-            ).order_by(CreatedBot.created_at.desc()).all()
-
+            bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all()
             if not bots:
-                message = "📂 You have not connected any bots yet."
+                text = "📂 You have not connected any bots yet."
             else:
-                message = "📂 YOUR BOTS\n\n"
-                for bot in bots:
-                    state = "🟢 Active" if bot.active else "🔴 Off"
-                    message += f"• {bot.name} (@{bot.username}) — {state}\n"
-
-            await query.edit_message_text(
-                message,
-                reply_markup=mini_app_button(),
-            )
-
+                text = "📂 YOUR BOTS\n\n" + "\n\n".join(
+                    f"{b.name} (@{b.username})\nStatus: {'Active' if b.active else 'Stopped'}"
+                    for b in bots
+                )
+            await query.edit_message_text(text, reply_markup=main_menu())
         elif query.data == "premium":
             await query.edit_message_text(
-                "💎 WELCOME TO BOTWORLD PREMIUM\n\n"
-                "Unlock Premium features and manage your bots "
-                "through the Botworld Mini App.\n\n"
-                f"To activate Premium, kindly contact @{SUPPORT_USERNAME}.",
-                reply_markup=main_menu(),
+                "⭐ BOT WORLD PREMIUM\n\n"
+                "• Unlimited bot creation\n"
+                "• No watermark\n"
+                "• Customizable statistics\n"
+                "• No channel restrictions\n"
+                "• More premium features\n\n"
+                "Contact the platform owner for activation.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("💎 Get Premium Now", url=f"https://t.me/{SUPPORT_USERNAME}")
+                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
             )
-
         elif query.data == "stats":
-            total = CreatedBot.query.filter_by(
-                owner_id=user.id,
-                deleted=False
-            ).count()
-
-            active = CreatedBot.query.filter_by(
-                owner_id=user.id,
-                deleted=False,
-                active=True
-            ).count()
-
+            total = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).count()
+            active = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
             await query.edit_message_text(
                 "📊 YOUR STATISTICS\n\n"
-                f"Total bots: {total}\n"
-                f"Active bots: {active}\n"
-                f"Premium: {'Active' if is_premium(user) else 'Inactive'}",
+                f"Total Bots: {total}\nActive Bots: {active}\n"
+                f"Account Plan: {'Premium' if is_premium(user) else 'Free'}",
                 reply_markup=main_menu(),
             )
-
-        elif query.data == "promotion":
-            await query.edit_message_text(
-                "📢 BOTWORLD PROMOTION\n\n"
-                "Share Botworld with your friends and invite them "
-                "to create their own Telegram bots.",
-                reply_markup=main_menu(),
-            )
-
         elif query.data == "support":
             await query.edit_message_text(
-                "💬 BOTWORLD SUPPORT\n\n"
-                "Contact our support team:\n"
-                f"@{SUPPORT_USERNAME}",
-                reply_markup=main_menu(),
+                "💬 SUPPORT\n\n"
+                "Send your support message through the BOT WORLD Mini App, "
+                "or contact the support owner.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("Contact Support", url=f"https://t.me/{SUPPORT_USERNAME}")
+                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
             )
+        elif query.data == "promotion":
+            await query.edit_message_text("📢 PROMOTION\n\nComing Soon!", reply_markup=main_menu())
+        elif query.data == "home":
+            await query.edit_message_text("BOT WORLD MAIN MENU", reply_markup=main_menu())
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "You are back at the main menu.",
-        reply_markup=main_menu(),
-    )
+    await update.message.reply_text("You are back at the main menu.", reply_markup=main_menu())
 
 
 def run():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN is missing.")
-
     application = ApplicationBuilder().token(TOKEN).build()
-
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("admin", admin))
     application.add_handler(CommandHandler("cancel", cancel))
     application.add_handler(CallbackQueryHandler(menu_callback))
-
-    application.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=False,
-    )
+    application.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
 
 
 if __name__ == "__main__":
