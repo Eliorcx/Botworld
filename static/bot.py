@@ -314,7 +314,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Your token has been stored securely."
         )
     except Exception:
-        logging.exception("Bot token connection failed for Telegram user %s", update.effective_user.id)
+        logging.warning("Bot token connection failed for Telegram user %s; sensitive details suppressed.", update.effective_user.id)
         await update.message.reply_text(
             "I couldn't validate or connect that token. Please check it and try again. "
             "The token was not saved."
