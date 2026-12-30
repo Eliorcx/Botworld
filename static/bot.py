@@ -13,7 +13,8 @@ from telegram.ext import (
 
 from app import (
     app, db, User, CreatedBot, AppSetting, OWNER_ID,
-    MINI_APP_URL, SUPPORT_USERNAME, generate_special_id
+    MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
+    encrypt_token, telegram_request, BotConfiguration
 )
 
 logging.basicConfig(
@@ -196,11 +197,19 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "🤖 CREATE BOT\n\n"
                 "1. Open @BotFather and create your Telegram bot.\n"
                 "2. Copy the API token BotFather gives you.\n"
-                "3. Return here and use the Connect Your Bot Token button.\n\n"
-                "Token connection is being added to the creator workflow.",
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("🤖 Open @BotFather", url="https://t.me/BotFather")
-                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
+                "3. Tap Connect Your Bot Token and send the token here.\n\n"
+                "Free accounts can have up to 6 active bots. Premium accounts have no platform limit.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🤖 Open @BotFather", url="https://t.me/BotFather")],
+                    [InlineKeyboardButton("🔐 Connect Your Bot Token", callback_data="connect_token")],
+                    [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+                ]),
+            )
+        elif query.data == "connect_token":
+            context.user_data["awaiting_bot_token"] = True
+            await query.message.reply_text(
+                "🔐 Send your BotFather API token in this private chat. "
+                "It will be validated and stored encrypted. Never send it in a group."
             )
         elif query.data == "mybots":
             bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all()
@@ -249,7 +258,71 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("BOT WORLD MAIN MENU", reply_markup=main_menu())
 
 
+async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.user_data.get("awaiting_bot_token"):
+        return
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("For security, connect bot tokens only in this private chat.")
+        return
+
+    token = (update.message.text or "").strip()
+    if len(token) > 200 or ":" not in token:
+        await update.message.reply_text("That does not look like a valid BotFather token. Send the token again or /cancel.")
+        return
+
+    context.user_data["awaiting_bot_token"] = False
+    try:
+        details = telegram_request("getMe", token=token)
+        bot_id = int(details["id"])
+        with app.app_context():
+            user = get_or_create_user(update.effective_user)
+            existing = CreatedBot.query.filter_by(bot_id=bot_id).first()
+            if existing:
+                await update.message.reply_text(
+                    "This bot is already connected to a BOT WORLD account. "
+                    "If you believe this is an error, contact support."
+                )
+                return
+            active_count = CreatedBot.query.filter_by(
+                owner_id=user.id, deleted=False, active=True
+            ).count()
+            if not is_premium(user) and active_count >= 6:
+                await update.message.reply_text(
+                    "Your Free plan allows up to 6 active bots. "
+                    "Contact @Elior_plus for Premium information."
+                )
+                return
+            created = CreatedBot(
+                bot_id=bot_id,
+                name=details.get("first_name", "Telegram Bot"),
+                username=details["username"],
+                encrypted_token=encrypt_token(token),
+                owner_id=user.id,
+                active=True,
+                deleted=False,
+            )
+            db.session.add(created)
+            db.session.flush()
+            db.session.add(BotConfiguration(bot_id=created.id, settings={}))
+            db.session.commit()
+        await update.message.reply_text(
+            "✅ Bot Connected Successfully!\n\n"
+            f"Bot Name: {details.get('first_name', 'Telegram Bot')}\n"
+            f"Bot Username: @{details['username']}\n"
+            f"Connection Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n"
+            "Status: Active\n\n"
+            "Your token has been stored securely."
+        )
+    except Exception:
+        logging.exception("Bot token connection failed for Telegram user %s", update.effective_user.id)
+        await update.message.reply_text(
+            "I couldn't validate or connect that token. Please check it and try again. "
+            "The token was not saved."
+        )
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["awaiting_bot_token"] = False
     await update.message.reply_text("You are back at the main menu.", reply_markup=main_menu())
 
 
@@ -261,6 +334,7 @@ def run():
     application.add_handler(CommandHandler("admin", admin))
     application.add_handler(CommandHandler("cancel", cancel))
     application.add_handler(CallbackQueryHandler(menu_callback))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_bot_token))
     application.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
 
 
