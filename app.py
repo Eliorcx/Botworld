@@ -377,6 +377,8 @@ def dashboard(user):
     return jsonify({
         "ok": True,
         "special_id": user.special_id,
+        "telegram_id": user.telegram_id,
+        "account_plan": "Premium" if user.is_premium else "Free",
         "premium": user.is_premium,
         "premium_until": (
             user.premium_until.isoformat()
