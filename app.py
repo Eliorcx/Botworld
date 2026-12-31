@@ -2827,8 +2827,8 @@ def created_bot_webhook(bot_id):
                         admin_state["step"] = "link"
                         created_bot_send(bot, chat_id, "Send the task link (Telegram channel links are supported).")
                     elif step == "link":
-                        if ai_request_is_restricted(text_value):
-                            created_bot_send(bot, chat_id, "That task link cannot be added.")
+                        if ai_request_is_restricted(text_value) or "+" in text_value or "joinchat/" in text_value:
+                            created_bot_send(bot, chat_id, "That task link cannot be added. Use a public channel or website link.")
                             return jsonify({"ok": True})
                         state_data["link"] = text_value[:1000]
                         admin_state["step"] = "reward"
