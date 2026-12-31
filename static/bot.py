@@ -293,6 +293,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         f"Appeal from {item.get('special_id')}\nTelegram ID: {item.get('telegram_id')}\n\n{item.get('message')}",
                         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Reply", callback_data=f"owner_appeal_reply_{index}")]]),
                     )
+                await query.message.reply_text("Owner Panel", reply_markup=owner_back_keyboard())
             return
         if action == "broadcast":
             await query.message.reply_text(
@@ -301,6 +302,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     [InlineKeyboardButton("BOT WORLD Users", callback_data="owner_broadcast_users")],
                     [InlineKeyboardButton("Created Bot Users", callback_data="owner_broadcast_bots")],
                     [InlineKeyboardButton("Both", callback_data="owner_broadcast_both")],
+                    [InlineKeyboardButton("⬅️ Back", callback_data="owner_home")],
                 ]),
             )
             return
