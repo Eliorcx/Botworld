@@ -81,10 +81,10 @@ def process_ai_queue(batch_size=5):
                     else:
                         answer, error_code = groq_project_reply(project, job.prompt)
                         generated = None
-            except requests.RequestException:
-                answer, generated, error_code = None, None, "temporary_failure"
-            except Exception:
-                answer, generated, error_code = None, None, "temporary_failure"
+                except requests.RequestException:
+                    answer, generated, error_code = None, None, "temporary_failure"
+                except Exception:
+                    answer, generated, error_code = None, None, "temporary_failure"
 
             if job.job_type == "website_build" and generated:
                 base_url = job.public_base_url or os.getenv("PUBLIC_BASE_URL") or MINI_APP_URL or os.getenv("WEBHOOK_BASE_URL", "")
