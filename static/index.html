@@ -188,6 +188,17 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
     <button class="primary" onclick="startAIProject()">Start New Project</button>
     <div id="aiResult" class="message hidden"></div>
     <div id="aiConversation"></div>
+    <div class="card">
+      <h3>Project Inputs</h3>
+      <label>Upload a reference image</label>
+      <input id="aiImageFile" type="file" accept="image/png,image/jpeg,image/webp">
+      <button class="secondary" onclick="uploadAIImage()">Upload Image</button>
+      <div class="row">
+        <button class="secondary" onclick="startDictation()">🎤 Voice to Text</button>
+        <button class="secondary" id="recordVoiceButton" onclick="toggleVoiceRecording()">🎙 Record Voice Note</button>
+      </div>
+      <div id="voiceStatus" class="muted"></div>
+    </div>
     <div id="aiBotConnect" class="card hidden">
       <h3>Securely Connect Your Telegram Bot</h3>
       <p class="muted">For Telegram bot or Mini App projects, paste the BotFather token here. It is sent directly to BOT WORLD's secure connection endpoint and is not added to the AI conversation.</p>
@@ -304,7 +315,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
-      "Content-Type": "application/json",
+      ...(options.body instanceof FormData ? {} : {"Content-Type": "application/json"}),
       "X-Telegram-Init-Data": initData,
       ...(options.headers || {})
     }
@@ -762,6 +773,91 @@ async function continueCurrentAIProject() {
     await loadCurrentAIProject();
     loadProjectHistory();
   } catch (error) { toast(error.message); }
+}
+
+let voiceRecorder = null;
+let voiceStream = null;
+let voiceChunks = [];
+
+async function uploadAIImage() {
+  const input = document.getElementById("aiImageFile");
+  const result = document.getElementById("aiResult");
+  if (!activeProjectId) { toast("Start a new project first."); return; }
+  if (!input.files || !input.files[0]) { toast("Choose an image first."); return; }
+  const form = new FormData();
+  form.append("file", input.files[0]);
+  result.classList.remove("hidden");
+  result.textContent = "Uploading image to this project…";
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId + "/attachments", {method:"POST", body:form});
+    input.value = "";
+    result.textContent = data.queued ? data.message : data.reply;
+    await loadCurrentAIProject();
+  } catch (error) { result.textContent = error.message; }
+}
+
+function startDictation() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) { toast("Voice-to-text is not supported in this browser."); return; }
+  const recognition = new Recognition();
+  recognition.lang = navigator.language || "en";
+  recognition.interimResults = false;
+  recognition.onresult = function(event) {
+    const transcript = event.results[0][0].transcript;
+    const target = activeProjectId ? document.getElementById("aiFollowup") : document.getElementById("aiPrompt");
+    target.value = (target.value ? target.value + " " : "") + transcript;
+  };
+  recognition.onerror = function() { toast("Voice-to-text could not complete. Try again."); };
+  recognition.start();
+}
+
+async function toggleVoiceRecording() {
+  const button = document.getElementById("recordVoiceButton");
+  const status = document.getElementById("voiceStatus");
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    voiceRecorder.stop();
+    button.textContent = "🎙 Record Voice Note";
+    status.textContent = "Finishing voice note…";
+    return;
+  }
+  if (!activeProjectId) { toast("Start a new project before recording a voice note."); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    toast("Voice recording is not supported in this browser.");
+    return;
+  }
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({audio:true});
+    voiceChunks = [];
+    voiceRecorder = new MediaRecorder(voiceStream);
+    voiceRecorder.ondataavailable = function(event) {
+      if (event.data && event.data.size) voiceChunks.push(event.data);
+    };
+    voiceRecorder.onstop = async function() {
+      voiceStream.getTracks().forEach(track => track.stop());
+      const blob = new Blob(voiceChunks, {type:voiceRecorder.mimeType || "audio/webm"});
+      await uploadVoiceNote(blob);
+      voiceRecorder = null;
+      voiceStream = null;
+    };
+    voiceRecorder.start();
+    button.textContent = "⏹ Stop Recording";
+    status.textContent = "Recording voice note…";
+  } catch (error) {
+    status.textContent = "Microphone permission was not granted.";
+  }
+}
+
+async function uploadVoiceNote(blob) {
+  const status = document.getElementById("voiceStatus");
+  const form = new FormData();
+  const extension = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+  form.append("file", blob, "voice-note." + extension);
+  status.textContent = "Uploading and queuing transcription…";
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId + "/voice", {method:"POST", body:form});
+    status.textContent = data.message;
+    await loadCurrentAIProject();
+  } catch (error) { status.textContent = error.message; }
 }
 
 async function connectAIBot() {
