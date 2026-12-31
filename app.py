@@ -451,8 +451,8 @@ def register_bot_device(bot_id):
         return jsonify({"ok": False, "error": "Bot not found or inactive."}), 404
     config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
     settings = config.settings if config and isinstance(config.settings, dict) else {}
-    if not settings.get("device_verification"):
-        return jsonify({"ok": False, "error": "Device verification is not enabled."}), 409
+    # A referred account must register a device before it can earn a referral reward,
+    # even when the owner has disabled the general access-verification switch.
     data = request.get_json(silent=True) or {}
     device_id = str(data.get("device_id", "")).strip()
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", device_id):
@@ -473,7 +473,38 @@ def register_bot_device(bot_id):
     if not existing:
         db.session.add(BotDevice(bot_id=bot.id, device_id=device_id, telegram_id=telegram_id))
     member.device_verified = True
+    referral_notice = None
+    if member.referred_by and member.referred_by != telegram_id:
+        prior_reward = BotReferralReward.query.filter_by(
+            bot_id=bot.id,
+            referred_telegram_id=telegram_id
+        ).first()
+        referrer = BotMember.query.filter_by(
+            bot_id=bot.id,
+            telegram_id=member.referred_by,
+            verified=True
+        ).first()
+        if not prior_reward and referrer:
+            amount = Decimal(str(settings.get("referral_reward", "0")))
+            db.session.add(BotReferralReward(
+                bot_id=bot.id,
+                referrer_telegram_id=referrer.telegram_id,
+                referred_telegram_id=telegram_id,
+                amount=amount,
+            ))
+            if amount > 0:
+                referrer.balance = (referrer.balance or Decimal("0")) + amount
+                referral_notice = (referrer.telegram_id, amount)
     db.session.commit()
+    if referral_notice:
+        try:
+            created_bot_send(
+                bot,
+                referral_notice[0],
+                f"🎉 Your referral completed device verification. Reward added: {referral_notice[1]} {settings.get('currency') or os.getenv('DEFAULT_CURRENCY', 'NGN')}.",
+            )
+        except Exception:
+            pass
     return jsonify({"ok": True, "message": "Device verified. Return to your bot and send /start."})
 
 
