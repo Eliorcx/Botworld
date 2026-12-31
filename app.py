@@ -2057,8 +2057,11 @@ def telegram_channel_chat_id(channel):
 
 
 def created_bot_missing_channels(bot, telegram_id, settings):
+    # BOT WORLD's developer channel remains a platform requirement. Premium
+    # creators are exempt from additional owner-configured force-join channels.
+    required_channels = [] if (bot.owner and bot.owner.is_premium) else settings.get("required_channels", [])
     channels = ["@Elior_updates"] + [
-        channel for channel in settings.get("required_channels", [])
+        channel for channel in required_channels
         if channel not in ("@Elior_updates", "https://t.me/Elior_updates")
     ]
     missing = []
