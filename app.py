@@ -1002,6 +1002,10 @@ def infer_project_type(prompt):
     return "undetermined"
 
 
+def contains_telegram_bot_token(value):
+    return bool(re.search(r"\\b\\d{5,}:[A-Za-z0-9_-]{20,}\\b", str(value or "")))
+
+
 def ai_request_is_restricted(prompt):
     text_value = prompt.lower()
     restricted_terms = (
@@ -1361,6 +1365,8 @@ def continue_ai_project(user, project_id):
     prompt = str(data.get("prompt", "")).strip()
     if not prompt or len(prompt) > 12000:
         return jsonify({"ok": False, "error": "Enter a message of up to 12000 characters."}), 400
+    if contains_telegram_bot_token(prompt):
+        return jsonify({"ok": False, "error": "For security, do not paste bot tokens into AI chat. Use the secure Connect Bot Token field."}), 400
     if ai_request_is_restricted(prompt):
         return jsonify({"ok": False, "error": "BOT WORLD AI cannot help build that type of project."}), 400
     previous_assistant = AIProjectMessage.query.filter_by(project_id=project.id, role="assistant").order_by(AIProjectMessage.created_at.desc()).first()
