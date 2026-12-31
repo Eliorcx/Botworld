@@ -413,14 +413,18 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "telegram_id": user.telegram_id,
                 "message": (update.message.text or "")[:4000],
                 "created_at": datetime.now(timezone.utc).isoformat(),
+                "reply": None,
             })
-            save_setting("botworld_appeals", appeals[-500:])
+            appeals = appeals[-500:]
+            save_setting("botworld_appeals", appeals)
+            appeal_index = len(appeals) - 1
         await update.message.reply_text("Appeal submitted successfully.")
         if OWNER_ID:
             try:
                 await context.bot.send_message(
                     chat_id=int(OWNER_ID),
                     text=f"📩 New BOT WORLD appeal\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{(update.message.text or '')[:3500]}",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Reply", callback_data=f"owner_appeal_reply_{appeal_index}")]]),
                 )
             except TelegramError:
                 pass
@@ -434,6 +438,58 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
         value = (update.message.text or "").strip()
         context.user_data.pop("owner_action", None)
         with app.app_context():
+            if action == "appeal_reply":
+                appeal_index = context.user_data.pop("appeal_index", None)
+                appeals = setting_value("botworld_appeals", [])
+                if appeal_index is None or appeal_index < 0 or appeal_index >= len(appeals):
+                    await update.message.reply_text("Appeal not found.")
+                    return
+                appeal = appeals[appeal_index]
+                try:
+                    await context.bot.send_message(
+                        chat_id=int(appeal["telegram_id"]),
+                        text="💬 BOT WORLD APPEAL RESPONSE\n\n" + value[:3500],
+                    )
+                    appeal["reply"] = value[:3500]
+                    appeal["replied_at"] = datetime.now(timezone.utc).isoformat()
+                    save_setting("botworld_appeals", appeals)
+                    await update.message.reply_text("Appeal reply sent.")
+                except TelegramError:
+                    await update.message.reply_text("The reply could not be delivered.")
+                return
+            if action == "broadcast_audience":
+                audience = value.lower()
+                if audience not in ("users", "bots", "both"):
+                    context.user_data["owner_action"] = "broadcast_audience"
+                    await update.message.reply_text("Choose users, bots, or both.")
+                    return
+                context.user_data["broadcast_audience"] = audience
+                context.user_data["owner_action"] = "broadcast_text"
+                await update.message.reply_text("Now send the broadcast text.")
+                return
+            if action == "broadcast_text":
+                audience = context.user_data.pop("broadcast_audience", "users")
+                sent = 0
+                failed = 0
+                if audience in ("users", "both"):
+                    for recipient in User.query.all():
+                        try:
+                            await context.bot.send_message(recipient.telegram_id, value[:3500])
+                            sent += 1
+                        except TelegramError:
+                            failed += 1
+                if audience in ("bots", "both"):
+                    for created in CreatedBot.query.filter_by(active=True, deleted=False).all():
+                        members = BotMember.query.filter_by(bot_id=created.id, verified=True).all()
+                        token_value = decrypt_token(created.encrypted_token)
+                        for recipient in members:
+                            try:
+                                telegram_request("sendMessage", token=token_value, payload={"chat_id": recipient.telegram_id, "text": value[:3500]})
+                                sent += 1
+                            except Exception:
+                                failed += 1
+                await update.message.reply_text(f"Broadcast finished. Sent: {sent}. Failed: {failed}.")
+                return
             if action == "support_reply":
                 message_id = context.user_data.pop("support_message_id", None)
                 support_message = db.session.get(SupportMessage, message_id) if message_id else None
