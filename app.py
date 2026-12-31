@@ -233,6 +233,35 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 
+def enforce_user_plan(user):
+    banned_row = AppSetting.query.filter_by(key="botworld_banned_users").first()
+    banned_ids = banned_row.value if banned_row and isinstance(banned_row.value, list) else []
+    if user.telegram_id in [int(item) for item in banned_ids]:
+        return
+    key = f"premium_overflow_bots:{user.id}"
+    overflow_row = AppSetting.query.filter_by(key=key).first()
+    if user.is_premium:
+        if overflow_row and isinstance(overflow_row.value, list):
+            for bot_id in overflow_row.value:
+                bot = CreatedBot.query.filter_by(id=int(bot_id), owner_id=user.id, deleted=False).first()
+                if bot:
+                    bot.active = True
+            db.session.delete(overflow_row)
+            db.session.commit()
+        return
+    active_bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).order_by(CreatedBot.created_at.asc(), CreatedBot.id.asc()).all()
+    if len(active_bots) <= 6:
+        return
+    overflow = active_bots[6:]
+    for bot in overflow:
+        bot.active = False
+    if overflow_row:
+        overflow_row.value = [bot.id for bot in overflow]
+    else:
+        db.session.add(AppSetting(key=key, value=[bot.id for bot in overflow]))
+    db.session.commit()
+
+
 def generate_special_id():
     for _ in range(100):
         special_id = "BW" + str(secrets.randbelow(900000) + 100000)
@@ -372,6 +401,7 @@ def get_authenticated_user():
         user.first_name = telegram_user.get("first_name", user.first_name)
         db.session.commit()
 
+    enforce_user_plan(user)
     return user
 
 
