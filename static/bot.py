@@ -187,6 +187,8 @@ def owner_menu():
         [InlineKeyboardButton("🔎 Search User", callback_data="owner_search")],
         [InlineKeyboardButton("▶️ Start Bot", callback_data="owner_start_bot")],
         [InlineKeyboardButton("⏹ Stop Bot", callback_data="owner_stop_bot")],
+        [InlineKeyboardButton("📩 Appeals", callback_data="owner_appeals")],
+        [InlineKeyboardButton("📢 Broadcast", callback_data="owner_broadcast")],
         [InlineKeyboardButton("🛠 Mini App Testing", callback_data="owner_miniapp")],
     ])
 
@@ -225,6 +227,16 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data.startswith("owner_appeal_reply_"):
+        if not platform_owner(query.from_user.id):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        await query.answer()
+        appeal_index = int(query.data.rsplit("_", 1)[1])
+        context.user_data["owner_action"] = "appeal_reply"
+        context.user_data["appeal_index"] = appeal_index
+        await query.message.reply_text("Send your reply to this appeal.")
+        return
     if query.data.startswith("owner_support_reply_"):
         if not platform_owner(query.from_user.id):
             await query.answer("Access denied.", show_alert=True)
@@ -243,6 +255,23 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         action = query.data[len("owner_"):]
         if action == "miniapp":
             await query.message.reply_text("Owner-only Mini App testing:", reply_markup=mini_app_button())
+            return
+        if action == "appeals":
+            appeals = setting_value("botworld_appeals", [])
+            if not appeals:
+                await query.message.reply_text("There are no appeals.")
+            else:
+                start_index = max(0, len(appeals) - 20)
+                for index in range(start_index, len(appeals)):
+                    item = appeals[index]
+                    await query.message.reply_text(
+                        f"Appeal from {item.get('special_id')}\nTelegram ID: {item.get('telegram_id')}\n\n{item.get('message')}",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Reply", callback_data=f"owner_appeal_reply_{index}")]]),
+                    )
+            return
+        if action == "broadcast":
+            context.user_data["owner_action"] = "broadcast_audience"
+            await query.message.reply_text("Send audience: users, bots, or both.")
             return
         prompts = {
             "premium_on": "Send Special User ID and duration, e.g. BW123456 7d. Units: m, h, d, w, mo.",
