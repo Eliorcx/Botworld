@@ -915,6 +915,23 @@ def created_bot_menu():
     }
 
 
+def attach_pending_referral(bot, person):
+    key = f"bot_referral_pending:{bot.id}:{person.telegram_id}"
+    row = AppSetting.query.filter_by(key=key).first()
+    if not row:
+        return
+    try:
+        referrer_id = int(row.value)
+    except (TypeError, ValueError):
+        db.session.delete(row)
+        return
+    if referrer_id != person.telegram_id and not person.referred_by:
+        referrer = BotMember.query.filter_by(bot_id=bot.id, telegram_id=referrer_id, verified=True).first()
+        if referrer:
+            person.referred_by = referrer_id
+    db.session.delete(row)
+
+
 def created_bot_missing_channels(bot, telegram_id, settings):
     channels = ["@Elior_updates"] + list(settings.get("required_channels", []))
     missing = []
