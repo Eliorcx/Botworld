@@ -120,6 +120,31 @@ async def show_channel_gate(message):
     )
 
 
+async def deliver_pending_premium_notification(context, user):
+    pending = setting_value("pending_premium_notifications", {})
+    item = pending.get(str(user.telegram_id))
+    if not item:
+        return
+    expiry = datetime.fromisoformat(item["expires_at"])
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry <= datetime.now(timezone.utc):
+        pending.pop(str(user.telegram_id), None)
+        save_setting("pending_premium_notifications", pending)
+        return
+    activated = datetime.fromisoformat(item["activated_at"])
+    if activated.tzinfo is None:
+        activated = activated.replace(tzinfo=timezone.utc)
+    await context.bot.send_message(
+        user.telegram_id,
+        "⭐ BOT WORLD Premium is now active.\n"
+        f"Activated: {activated.astimezone(timezone.utc):%Y-%m-%d %H:%M UTC}\n"
+        f"Expires: {expiry.astimezone(timezone.utc):%Y-%m-%d %H:%M UTC}"
+    )
+    pending.pop(str(user.telegram_id), None)
+    save_setting("pending_premium_notifications", pending)
+
+
 async def show_main_menu(message, user):
     await message.reply_text(
         f"👋 Welcome to BOT WORLD, {user.first_name}!\n\n"
@@ -148,6 +173,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not await membership_ok(context, update.effective_user.id):
             await show_channel_gate(update.message)
             return
+        await deliver_pending_premium_notification(context, user)
         await show_main_menu(update.message, user)
 
 
@@ -251,6 +277,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     reply_markup=channel_keyboard(),
                 )
                 return
+            await deliver_pending_premium_notification(context, user)
             await query.edit_message_text(
                 f"👋 Welcome to BOT WORLD, {user.first_name}!\n\nChoose an option below:",
                 reply_markup=main_menu(),
@@ -444,10 +471,18 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text(
                         f"Premium activated for {user.special_id}.\nActivated: {now:%Y-%m-%d %H:%M UTC}\nExpires: {user.premium_until:%Y-%m-%d %H:%M UTC}"
                     )
-                    try:
-                        await context.bot.send_message(user.telegram_id, f"⭐ BOT WORLD Premium activated.\nActivated: {now:%Y-%m-%d %H:%M UTC}\nExpires: {user.premium_until:%Y-%m-%d %H:%M UTC}")
-                    except TelegramError:
-                        pass
+                    if await membership_ok(context, user.telegram_id):
+                        try:
+                            await context.bot.send_message(user.telegram_id, f"⭐ BOT WORLD Premium activated.\nActivated: {now:%Y-%m-%d %H:%M UTC}\nExpires: {user.premium_until:%Y-%m-%d %H:%M UTC}")
+                        except TelegramError:
+                            pass
+                    else:
+                        pending = setting_value("pending_premium_notifications", {})
+                        pending[str(user.telegram_id)] = {
+                            "activated_at": now.isoformat(),
+                            "expires_at": user.premium_until.isoformat(),
+                        }
+                        save_setting("pending_premium_notifications", pending)
                     return
                 if action == "premium_off":
                     user.premium_until = None
