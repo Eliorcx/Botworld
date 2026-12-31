@@ -1003,7 +1003,7 @@ def infer_project_type(prompt):
 
 
 def contains_telegram_bot_token(value):
-    return bool(re.search(r"\\b\\d{5,}:[A-Za-z0-9_-]{20,}\\b", str(value or "")))
+    return bool(re.search(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", str(value or "")))
 
 
 def ai_request_is_restricted(prompt):
