@@ -1289,6 +1289,22 @@ def get_ai_project(user, project_id):
     })
 
 
+@app.get("/api/ai/projects/<int:project_id>/artifacts")
+@require_user
+def get_ai_project_artifacts(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    artifacts = AIProjectArtifact.query.filter_by(project_id=project.id).order_by(AIProjectArtifact.created_at.asc(), AIProjectArtifact.id.asc()).all()
+    return jsonify({"ok": True, "artifacts": [{
+        "id": item.id,
+        "file_name": item.file_name,
+        "language": item.language,
+        "content": item.content,
+        "created_at": item.created_at.isoformat(),
+    } for item in artifacts]})
+
+
 @app.post("/api/ai/projects/<int:project_id>/messages")
 @require_user
 def continue_ai_project(user, project_id):
