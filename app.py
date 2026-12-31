@@ -576,6 +576,11 @@ def bot_to_dict(bot):
 # WEBSITE
 # --------------------------------------------------
 
+@app.get("/health")
+def health_check():
+    return jsonify({"ok": True, "service": "BOT WORLD"})
+
+
 @app.get("/")
 def home():
     return send_from_directory("static", "index.html")
