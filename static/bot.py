@@ -12,7 +12,7 @@ from telegram.ext import (
 )
 
 from app import (
-    app, db, User, CreatedBot, AppSetting, OWNER_ID,
+    app, db, User, CreatedBot, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
     encrypt_token, telegram_request, BotConfiguration
 )
@@ -198,6 +198,16 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data.startswith("owner_support_reply_"):
+        if not platform_owner(query.from_user.id):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        await query.answer()
+        message_id = int(query.data.rsplit("_", 1)[1])
+        context.user_data["owner_action"] = "support_reply"
+        context.user_data["support_message_id"] = message_id
+        await query.message.reply_text(f"Send the reply for support message #{message_id}.")
+        return
     if query.data.startswith("owner_"):
         if not platform_owner(query.from_user.id):
             await query.answer("Access denied.", show_alert=True)
@@ -330,6 +340,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(
                     chat_id=int(OWNER_ID),
                     text=f"💬 New support message #{message_id}\\nFrom: {user.special_id}\\nTelegram ID: {user.telegram_id}\\n\\n{message_text[:3500]}",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Reply", callback_data=f"owner_support_reply_{message_id}")]]),
                 )
             except TelegramError:
                 pass
@@ -366,6 +377,24 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
         value = (update.message.text or "").strip()
         context.user_data.pop("owner_action", None)
         with app.app_context():
+            if action == "support_reply":
+                message_id = context.user_data.pop("support_message_id", None)
+                support_message = db.session.get(SupportMessage, message_id) if message_id else None
+                if not support_message:
+                    await update.message.reply_text("Support message not found.")
+                    return
+                reply_text = value[:4000]
+                support_message.reply = reply_text
+                support_message.is_read = True
+                db.session.commit()
+                recipient = db.session.get(User, support_message.user_id)
+                if recipient:
+                    try:
+                        await context.bot.send_message(recipient.telegram_id, "💬 BOT WORLD SUPPORT REPLY\\n\\n" + reply_text)
+                    except TelegramError:
+                        pass
+                await update.message.reply_text("Reply saved and sent to the user.")
+                return
             if action == "search":
                 user = User.query.filter(
                     db.or_(
