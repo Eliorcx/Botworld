@@ -13,6 +13,8 @@ from app import (
     AIProjectMessage,
     groq_project_reply,
     groq_generate_website,
+    groq_transcribe_audio,
+    AIProjectAttachment,
     publish_generated_website,
     MINI_APP_URL,
     utcnow,
@@ -42,13 +44,43 @@ def process_ai_queue(batch_size=5):
                 db.session.commit()
                 continue
 
-            try:
-                if job.job_type == "website_build":
-                    generated, error_code = groq_generate_website(project, job.prompt)
-                    answer = None
+            if job.job_type == "voice_transcription":
+                attachment = db.session.get(AIProjectAttachment, job.attachment_id) if job.attachment_id else None
+                if not attachment:
+                    answer, generated, error_code = None, None, "attachment_missing"
                 else:
-                    answer, error_code = groq_project_reply(project, job.prompt)
-                    generated = None
+                    try:
+                        transcript, error_code = groq_transcribe_audio(attachment)
+                    except requests.RequestException:
+                        transcript, error_code = None, "temporary_failure"
+                    except Exception:
+                        transcript, error_code = None, "temporary_failure"
+                    if transcript:
+                        user_message = AIProjectMessage.query.filter_by(
+                            project_id=project.id,
+                            attachment_id=attachment.id,
+                            role="user",
+                        ).first()
+                        if user_message:
+                            user_message.content = "Voice note transcription: " + transcript
+                        job.prompt = transcript
+                        job.job_type = "conversation"
+                        job.attachment_id = None
+                        job.status = "queued"
+                        job.next_retry_at = utcnow()
+                        project.status = "queued"
+                        db.session.commit()
+                        processed += 1
+                        continue
+                    answer, generated = None, None
+            else:
+                try:
+                    if job.job_type == "website_build":
+                        generated, error_code = groq_generate_website(project, job.prompt)
+                        answer = None
+                    else:
+                        answer, error_code = groq_project_reply(project, job.prompt)
+                        generated = None
             except requests.RequestException:
                 answer, generated, error_code = None, None, "temporary_failure"
             except Exception:
