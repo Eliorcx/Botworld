@@ -2915,8 +2915,8 @@ def created_bot_webhook(bot_id):
                         created_bot_send_photo(bot, chat_id, current_settings["welcome_photo_file_id"], welcome_text, created_bot_menu(bot))
                     else:
                         if current_settings.get("whatsapp_channels"):
-                        created_bot_send(bot, chat_id, "📲 Optional WhatsApp channels:", created_bot_join_keyboard([], current_settings))
-                    created_bot_send(bot, chat_id, welcome_text, created_bot_menu(bot))
+                            created_bot_send(bot, chat_id, "📲 Optional WhatsApp channels:", created_bot_join_keyboard([], current_settings))
+                        created_bot_send(bot, chat_id, welcome_text, created_bot_menu(bot))
             elif text_value == "/admin":
                 if not is_created_bot_admin(bot, actor["id"]):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner and approved admins.")
