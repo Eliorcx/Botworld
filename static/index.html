@@ -1022,7 +1022,7 @@ async function openAIProject(id) {
       buildBot.onclick = function() { buildAIProjectFromHistory(id, "bot"); };
       projectAction.append(buildBot);
     }
-    if (data.project.project_type === "telegram_bot" && !data.project.bot_id) {
+    if (["telegram_bot", "mini_app"].includes(data.project.project_type) && !data.project.bot_id) {
       const tokenInput = document.createElement("input");
       tokenInput.type = "password";
       tokenInput.placeholder = "BotFather token (secure connection)";
