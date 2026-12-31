@@ -722,12 +722,15 @@ def platform_statistics(user):
 @require_user
 def premium_details(user):
     expiry = user.premium_until
+    activated = user.premium_activated_at
     if expiry and expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
+    if activated and activated.tzinfo is None:
+        activated = activated.replace(tzinfo=timezone.utc)
     return jsonify({
         "ok": True,
         "active": user.is_premium,
-        "activated_at": user.premium_activated_at.isoformat() if user.premium_activated_at else None,
+        "activated_at": activated.isoformat() if activated else None,
         "expires_at": expiry.isoformat() if expiry else None,
         "contact_url": "https://t.me/Elior_plus",
         "features": [
