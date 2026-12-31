@@ -99,6 +99,21 @@ class CreatedBot(db.Model):
     owner = db.relationship("User", backref="created_bots")
 
 
+class BotMember(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    telegram_id = db.Column(db.BigInteger, nullable=False)
+    username = db.Column(db.String(100))
+    first_name = db.Column(db.String(150))
+    balance = db.Column(db.Numeric(18, 2), default=0)
+    verified = db.Column(db.Boolean, default=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )
+    __table_args__ = (db.UniqueConstraint("bot_id", "telegram_id", name="uq_bot_member_identity"),)
+
+
 class BotConfiguration(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(
@@ -682,6 +697,164 @@ def owner_reply(user, message_id):
         "message": "Reply saved.",
         "notified": notified
     })
+
+
+
+def configure_created_bot_webhook(bot, token):
+    base_url = os.getenv("WEBHOOK_BASE_URL", "").strip().rstrip("/")
+    if not base_url:
+        bot.active = False
+        db.session.commit()
+        return False
+    config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+    if not config:
+        config = BotConfiguration(bot_id=bot.id, settings={})
+        db.session.add(config)
+        db.session.flush()
+    settings = dict(config.settings or {})
+    secret = settings.get("webhook_secret") or secrets.token_urlsafe(32)
+    settings["webhook_secret"] = secret
+    config.settings = settings
+    db.session.commit()
+    telegram_request(
+        "setWebhook",
+        token=token,
+        payload={
+            "url": f"{base_url}/webhook/{bot.id}",
+            "secret_token": secret,
+            "allowed_updates": ["message", "callback_query"],
+            "drop_pending_updates": False,
+        },
+    )
+    bot.active = True
+    db.session.commit()
+    return True
+
+
+def created_bot_api(bot, method, payload=None):
+    return telegram_request(
+        method,
+        token=decrypt_token(bot.encrypted_token),
+        payload=payload or {},
+    )
+
+
+def created_bot_menu():
+    return {
+        "keyboard": [
+            [{"text": "👤 Account"}, {"text": "👥 Invite"}],
+            [{"text": "📋 Tasks"}, {"text": "🎁 Bonus"}],
+            [{"text": "🎟 Gift Code"}, {"text": "💸 Withdraw"}],
+            [{"text": "💬 Support"}, {"text": "📊 Statistics"}],
+            [{"text": "✉️ Owner's Chat"}, {"text": "🔄 Refresh"}],
+        ],
+        "resize_keyboard": True,
+    }
+
+
+def created_bot_send(bot, chat_id, text, reply_markup=None):
+    payload = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    return created_bot_api(bot, "sendMessage", payload)
+
+
+@app.post("/webhook/<int:bot_id>")
+def created_bot_webhook(bot_id):
+    bot = db.session.get(CreatedBot, bot_id)
+    if not bot or bot.deleted or not bot.active:
+        return jsonify({"ok": False}), 404
+    config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+    settings = config.settings if config and isinstance(config.settings, dict) else {}
+    expected = settings.get("webhook_secret", "")
+    received = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not expected or not hmac.compare_digest(expected, received):
+        return jsonify({"ok": False}), 403
+
+    update = request.get_json(silent=True) or {}
+    try:
+        callback = update.get("callback_query")
+        message = update.get("message")
+        if callback:
+            callback_id = callback.get("id")
+            data = callback.get("data", "")
+            actor = callback.get("from", {})
+            chat_id = (callback.get("message") or {}).get("chat", {}).get("id")
+            if data == "created_verify" and chat_id:
+                member = telegram_request(
+                    "getChatMember",
+                    token=decrypt_token(bot.encrypted_token),
+                    payload={"chat_id": "@Elior_updates", "user_id": int(actor["id"])},
+                )
+                if member.get("status") not in ("left", "kicked"):
+                    person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
+                    if not person:
+                        person = BotMember(bot_id=bot.id, telegram_id=int(actor["id"]))
+                        db.session.add(person)
+                    person.username = actor.get("username")
+                    person.first_name = actor.get("first_name")
+                    person.verified = True
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu())
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Membership verified."})
+                else:
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Please join the developer channel first.", "show_alert": True})
+            return jsonify({"ok": True})
+
+        if message:
+            chat = message.get("chat", {})
+            actor = message.get("from", {})
+            chat_id = chat.get("id")
+            text_value = (message.get("text") or "").strip()
+            if chat.get("type") != "private" or not actor.get("id"):
+                return jsonify({"ok": True})
+            if text_value.startswith("/start"):
+                member_status = telegram_request(
+                    "getChatMember",
+                    token=decrypt_token(bot.encrypted_token),
+                    payload={"chat_id": "@Elior_updates", "user_id": int(actor["id"])},
+                )
+                if member_status.get("status") in ("left", "kicked"):
+                    created_bot_send(
+                        bot, chat_id,
+                        "📢 Kindly join our Developer Updates channel, then tap I've Joined.",
+                        {"inline_keyboard": [
+                            [{"text": "Join Developer Updates", "url": "https://t.me/Elior_updates"}],
+                            [{"text": "✅ I've Joined", "callback_data": "created_verify"}],
+                        ]},
+                    )
+                    return jsonify({"ok": True})
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
+                if not person:
+                    person = BotMember(bot_id=bot.id, telegram_id=int(actor["id"]))
+                    db.session.add(person)
+                person.username = actor.get("username")
+                person.first_name = actor.get("first_name")
+                person.verified = True
+                db.session.commit()
+                created_bot_send(bot, chat_id, f"Welcome to {bot.name}! Choose an option:", created_bot_menu())
+            elif text_value == "/admin":
+                if int(actor["id"]) != int(bot.owner.telegram_id):
+                    created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner.")
+                else:
+                    created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL\n\nAvailable sections: Balance, Earning Settings, Withdrawal Settings, Channel Settings, Admin Management, Configuration, Status Settings.")
+            elif text_value == "👤 Account":
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
+                if not person:
+                    created_bot_send(bot, chat_id, "Send /start to complete verification.")
+                else:
+                    created_bot_send(bot, chat_id, f"👤 ACCOUNT\n\nName: {person.first_name or 'User'}\nUsername: @{person.username or 'Not set'}\nBalance: {person.balance}")
+            elif text_value == "📊 Statistics":
+                count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
+                created_bot_send(bot, chat_id, f"📊 BOT STATISTICS\n\nRegistered users: {count}")
+            elif text_value == "🔄 Refresh":
+                created_bot_send(bot, chat_id, "Your menu is refreshed.", created_bot_menu())
+            else:
+                created_bot_send(bot, chat_id, "Send /start to open the bot menu.")
+        return jsonify({"ok": True})
+    except Exception:
+        app.logger.warning("Created bot update processing failed for bot id %s", bot.id)
+        return jsonify({"ok": True})
 
 
 # --------------------------------------------------
