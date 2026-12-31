@@ -32,9 +32,19 @@ class PublishedWebsiteTests(unittest.TestCase):
     def test_published_site_is_sandboxed(self):
         slug = "ci-" + uuid.uuid4().hex
         with botworld.app.app_context():
+            user = botworld.User(
+                telegram_id=9000000000 + int(uuid.uuid4().hex[:7], 16),
+                special_id=uuid.uuid4().hex[:8].upper(),
+                first_name="CI Test",
+            )
+            botworld.db.session.add(user)
+            botworld.db.session.flush()
+            project = botworld.AIProject(user_id=user.id, name="CI Test Site", project_type="website")
+            botworld.db.session.add(project)
+            botworld.db.session.flush()
             item = botworld.PublishedApp(
-                project_id=1,
-                owner_id=1,
+                project_id=project.id,
+                owner_id=user.id,
                 slug=slug,
                 title="CI Test Site",
                 html_content="<html><head></head><body><h1>CI Test</h1></body></html>",
@@ -53,6 +63,8 @@ class PublishedWebsiteTests(unittest.TestCase):
                 self.assertIn("Content-Security-Policy", response.headers)
             finally:
                 botworld.db.session.delete(item)
+                botworld.db.session.delete(project)
+                botworld.db.session.delete(user)
                 botworld.db.session.commit()
 
 
