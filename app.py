@@ -2469,7 +2469,38 @@ def created_bot_webhook(bot_id):
                     task_count = BotTask.query.filter_by(bot_id=bot.id, active=True).count()
                     pending_withdrawals = BotWithdrawal.query.filter_by(bot_id=bot.id, status="pending").count()
                     approved_withdrawals = BotWithdrawal.query.filter_by(bot_id=bot.id, status="approved").count()
-                    created_bot_send(bot, chat_id, f"📊 BOT STATISTICS\n\nRegistered Users: {total_users}\nActive Tasks: {task_count}\nPending Withdrawals: {pending_withdrawals}\nApproved Withdrawals: {approved_withdrawals}")
+                    stats_text = f"📊 BOT STATISTICS\n\nRegistered Users: {total_users}\nActive Tasks: {task_count}\nPending Withdrawals: {pending_withdrawals}\nApproved Withdrawals: {approved_withdrawals}"
+                    stats_markup = {"inline_keyboard": [[{"text": "⚙️ Customize Statistics", "callback_data": "created_admin:stats_settings"}], [{"text": "⬅️ Back", "callback_data": "created_admin:home"}]]} if bot.owner and bot.owner.is_premium else {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:home"}]]}
+                    created_bot_send(bot, chat_id, stats_text, stats_markup)
+                elif action == "stats_settings":
+                    if not bot.owner or not bot.owner.is_premium:
+                        created_bot_send(bot, chat_id, "Customizable statistics is a Premium feature.")
+                    else:
+                        metrics = settings.get("statistics_metrics", ["users", "tasks", "pending_withdrawals", "approved_withdrawals"])
+                        labels = [("users", "Registered Users"), ("tasks", "Active Tasks"), ("pending_withdrawals", "Pending Withdrawals"), ("approved_withdrawals", "Approved Withdrawals")]
+                        rows = [[{"text": ("✅ " if key in metrics else "▫️ ") + label, "callback_data": "created_admin:stats_toggle_" + key}] for key, label in labels]
+                        rows.append([{"text": "⬅️ Back", "callback_data": "created_admin:statistics"}])
+                        created_bot_send(bot, chat_id, "Choose which statistics users can see:", {"inline_keyboard": rows})
+                elif action.startswith("stats_toggle_"):
+                    if not bot.owner or not bot.owner.is_premium:
+                        created_bot_send(bot, chat_id, "Customizable statistics is a Premium feature.")
+                    else:
+                        key = action.replace("stats_toggle_", "", 1)
+                        allowed = {"users", "tasks", "pending_withdrawals", "approved_withdrawals"}
+                        if key in allowed:
+                            metrics = list(settings.get("statistics_metrics", ["users", "tasks", "pending_withdrawals", "approved_withdrawals"]))
+                            if key in metrics:
+                                metrics.remove(key)
+                            else:
+                                metrics.append(key)
+                            settings["statistics_metrics"] = metrics
+                            config.settings = settings
+                            db.session.commit()
+                        metrics = settings.get("statistics_metrics", [])
+                        labels = [("users", "Registered Users"), ("tasks", "Active Tasks"), ("pending_withdrawals", "Pending Withdrawals"), ("approved_withdrawals", "Approved Withdrawals")]
+                        rows = [[{"text": ("✅ " if metric in metrics else "▫️ ") + label, "callback_data": "created_admin:stats_toggle_" + metric}] for metric, label in labels]
+                        rows.append([{"text": "⬅️ Back", "callback_data": "created_admin:statistics"}])
+                        created_bot_send(bot, chat_id, "Choose which statistics users can see:", {"inline_keyboard": rows})
                 elif action == "broadcast":
                     settings["admin_state"] = {"type": "broadcast_text"}
                     config.settings = settings
@@ -3010,8 +3041,17 @@ def created_bot_webhook(bot_id):
                     currency = current_settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")
                     created_bot_send(bot, chat_id, f"👤 ACCOUNT\n\nName: {person.first_name or 'User'}\nUsername: @{person.username or 'Not set'}\nBalance: {person.balance} {currency}")
             elif text_value == "📊 Statistics":
-                count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
-                created_bot_send(bot, chat_id, f"📊 BOT STATISTICS\n\nRegistered users: {count}")
+                metrics = current_settings.get("statistics_metrics", ["users"])
+                lines = ["📊 BOT STATISTICS"]
+                if "users" in metrics:
+                    lines.append(f"Registered users: {BotMember.query.filter_by(bot_id=bot.id, verified=True).count()}")
+                if "tasks" in metrics:
+                    lines.append(f"Active tasks: {BotTask.query.filter_by(bot_id=bot.id, active=True).count()}")
+                if "pending_withdrawals" in metrics:
+                    lines.append(f"Pending withdrawals: {BotWithdrawal.query.filter_by(bot_id=bot.id, status='pending').count()}")
+                if "approved_withdrawals" in metrics:
+                    lines.append(f"Approved withdrawals: {BotWithdrawal.query.filter_by(bot_id=bot.id, status='approved').count()}")
+                created_bot_send(bot, chat_id, "\n".join(lines) if len(lines) > 1 else "Statistics are currently hidden by the bot owner.")
             elif text_value == "🔄 Refresh":
                 created_bot_send(bot, chat_id, "Your menu is refreshed.", created_bot_menu(bot))
             elif any(item.get("label") == text_value for item in current_settings.get("custom_menu", [])):
