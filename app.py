@@ -69,6 +69,7 @@ class User(db.Model):
     username = db.Column(db.String(100))
     first_name = db.Column(db.String(150))
     premium_until = db.Column(db.DateTime(timezone=True))
+    premium_activated_at = db.Column(db.DateTime(timezone=True))
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
@@ -710,7 +711,7 @@ def premium_details(user):
     return jsonify({
         "ok": True,
         "active": user.is_premium,
-        "activated_at": None,
+        "activated_at": user.premium_activated_at.isoformat() if user.premium_activated_at else None,
         "expires_at": expiry.isoformat() if expiry else None,
         "contact_url": "https://t.me/Elior_plus",
         "features": [
@@ -2779,6 +2780,10 @@ def created_bot_webhook(bot_id):
 
 with app.app_context():
     db.create_all()
+    user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
+    if "premium_activated_at" not in user_columns:
+        db.session.execute(text("ALTER TABLE user ADD COLUMN premium_activated_at TIMESTAMP"))
+        db.session.commit()
 
 
 if __name__ == "__main__":
