@@ -1203,6 +1203,16 @@ def created_bot_webhook(bot_id):
                     BotDevice.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotReferralReward.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotAdmin.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotTaskCompletion.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotTask.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotGiftCode.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotWithdrawal.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    AppSetting.query.filter(
+                        db.or_(
+                            AppSetting.key.like(f"bot_user_state:{bot.id}:%"),
+                            AppSetting.key.like(f"bot_referral_pending:{bot.id}:%"),
+                        )
+                    ).delete(synchronize_session=False)
                     config.settings = {"webhook_secret": settings.get("webhook_secret")}
                     db.session.commit()
                     created_bot_send(bot, chat_id, "All history for this bot has been cleared. The bot remains connected.")
