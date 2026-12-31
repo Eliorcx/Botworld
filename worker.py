@@ -11,6 +11,8 @@ from app import (
     AIJob,
     AIProject,
     AIProjectMessage,
+    User,
+    enforce_user_plan,
     groq_project_reply,
     groq_generate_website,
     groq_generate_bot_config,
@@ -182,13 +184,28 @@ def process_ai_queue(batch_size=5):
     return processed
 
 
+def enforce_expired_premium_limits():
+    with app.app_context():
+        expired_users = User.query.filter(
+            User.premium_until.isnot(None),
+            User.premium_until <= utcnow(),
+        ).all()
+        for user in expired_users:
+            enforce_user_plan(user)
+        db.session.remove()
+
+
 def main():
     logger.info("BOT WORLD AI queue worker started.")
+    last_plan_check = 0
     while True:
         try:
             process_ai_queue()
+            if time.time() - last_plan_check >= 60:
+                enforce_expired_premium_limits()
+                last_plan_check = time.time()
         except Exception:
-            logger.exception("AI queue cycle failed.")
+            logger.exception("AI queue or account maintenance cycle failed.")
         time.sleep(10)
 
 
