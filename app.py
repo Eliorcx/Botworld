@@ -6,6 +6,7 @@ import hashlib
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 import requests
@@ -856,6 +857,55 @@ def created_bot_webhook(bot_id):
             data = callback.get("data", "")
             actor = callback.get("from", {})
             chat_id = (callback.get("message") or {}).get("chat", {}).get("id")
+            if data.startswith("task_done:"):
+                try:
+                    task_id = int(data.split(":", 1)[1])
+                except ValueError:
+                    return jsonify({"ok": True})
+                task = BotTask.query.filter_by(id=task_id, bot_id=bot.id, active=True).first()
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
+                if not task or not person:
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task is unavailable.", "show_alert": True})
+                    return jsonify({"ok": True})
+                completed = BotTaskCompletion.query.filter_by(bot_id=bot.id, task_id=task.id, telegram_id=person.telegram_id).first()
+                if completed:
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "You already completed this task.", "show_alert": True})
+                    return jsonify({"ok": True})
+                config_settings = config.settings if config and isinstance(config.settings, dict) else {}
+                if task.task_type == "channel" and config_settings.get("auto_verify_channels") and bot.owner.is_premium:
+                    channel = task.link.strip()
+                    if channel.startswith("https://t.me/"):
+                        channel = "@" + channel.rsplit("/", 1)[-1].split("?", 1)[0]
+                    try:
+                        bot_member_status = created_bot_api(bot, "getChatMember", {"chat_id": channel, "user_id": bot.bot_id})
+                        if bot_member_status.get("status") not in ("administrator", "creator"):
+                            telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Auto Verify requires this bot to be an admin in that channel.", "show_alert": True})
+                            return jsonify({"ok": True})
+                        joined = created_bot_api(bot, "getChatMember", {"chat_id": channel, "user_id": person.telegram_id})
+                        if joined.get("status") in ("left", "kicked"):
+                            telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Join the channel before verifying.", "show_alert": True})
+                            return jsonify({"ok": True})
+                    except Exception:
+                        telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Channel verification is unavailable. Check the bot's channel admin access.", "show_alert": True})
+                        return jsonify({"ok": True})
+                completion = BotTaskCompletion(bot_id=bot.id, task_id=task.id, telegram_id=person.telegram_id, reward=task.reward)
+                person.balance = (person.balance or Decimal("0")) + task.reward
+                db.session.add(completion)
+                db.session.commit()
+                created_bot_send(bot, chat_id, f"{task.success_message}\nReward added: {task.reward}")
+                telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task completed."})
+                return jsonify({"ok": True})
+            if data.startswith("task_remove:"):
+                if int(actor.get("id", 0)) != int(bot.owner.telegram_id):
+                    return jsonify({"ok": True})
+                task_id = int(data.split(":", 1)[1])
+                task = BotTask.query.filter_by(id=task_id, bot_id=bot.id).first()
+                if task:
+                    BotTaskCompletion.query.filter_by(bot_id=bot.id, task_id=task.id).delete(synchronize_session=False)
+                    db.session.delete(task)
+                    db.session.commit()
+                created_bot_send(bot, chat_id, "Task removed.", {"inline_keyboard": [[{"text": "Back to Tasks Settings", "callback_data": "created_admin:tasks"}]]})
+                return jsonify({"ok": True})
             if data.startswith("created_admin:"):
                 action = data.split(":", 1)[1]
                 if int(actor.get("id", 0)) != int(bot.owner.telegram_id):
@@ -901,7 +951,31 @@ def created_bot_webhook(bot_id):
                 elif action == "balance":
                     count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
                     created_bot_send(bot, chat_id, f"💰 BALANCE OVERVIEW\n\nRegistered users: {count}\nBot owner: {bot.owner.special_id}")
-                elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "tasks", "statistics", "broadcast"):
+                elif action == "tasks":
+                    created_bot_send(bot, chat_id, "📋 TASKS SETTINGS", {"inline_keyboard": [
+                        [{"text": "➕ Add Task", "callback_data": "created_admin:task_add"}],
+                        [{"text": "📂 View / Remove Tasks", "callback_data": "created_admin:task_list"}],
+                        [{"text": "🔢 Required Tasks Before Withdrawal", "callback_data": "created_admin:task_required"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action == "task_add":
+                    settings["admin_state"] = {"type": "task_add", "step": "title", "data": {}}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the task title.")
+                elif action == "task_required":
+                    settings["admin_state"] = {"type": "task_required", "step": "count", "data": {}}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the number of completed tasks required before withdrawal (0 or more).")
+                elif action == "task_list":
+                    tasks = BotTask.query.filter_by(bot_id=bot.id, active=True).order_by(BotTask.id.asc()).all()
+                    if not tasks:
+                        created_bot_send(bot, chat_id, "No tasks have been added yet.", {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:tasks"}]]})
+                    else:
+                        for task in tasks:
+                            created_bot_send(bot, chat_id, f"{task.title}\nReward: {task.reward}\n{task.description}", {"inline_keyboard": [[{"text": "🗑 Remove Task", "callback_data": f"task_remove:{task.id}"}]]})
+                elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "statistics", "broadcast"):
                     labels = {
                         "earning": "EARNING SETTINGS",
                         "withdrawal": "WITHDRAWAL SETTINGS",
@@ -949,6 +1023,69 @@ def created_bot_webhook(bot_id):
             if current_settings.get("paused") and not is_owner and not text_value.startswith("/start"):
                 created_bot_send(bot, chat_id, "This bot is currently stopped by its owner.")
                 return jsonify({"ok": True})
+            admin_state = current_settings.get("admin_state") if is_owner else None
+            if admin_state:
+                step = admin_state.get("step")
+                state_data = admin_state.setdefault("data", {})
+                if admin_state.get("type") == "task_required":
+                    try:
+                        required = int(text_value)
+                        if required < 0:
+                            raise ValueError()
+                    except ValueError:
+                        created_bot_send(bot, chat_id, "Send a whole number of 0 or more.")
+                        return jsonify({"ok": True})
+                    current_settings["required_tasks_before_withdrawal"] = required
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, f"Required completed tasks before withdrawal set to {required}.")
+                    return jsonify({"ok": True})
+                if admin_state.get("type") == "task_add":
+                    if step == "title":
+                        state_data["title"] = text_value[:150]
+                        admin_state["step"] = "description"
+                        created_bot_send(bot, chat_id, "Send the task description.")
+                    elif step == "description":
+                        state_data["description"] = text_value[:2000]
+                        admin_state["step"] = "link"
+                        created_bot_send(bot, chat_id, "Send the task link (Telegram channel links are supported).")
+                    elif step == "link":
+                        state_data["link"] = text_value[:1000]
+                        admin_state["step"] = "reward"
+                        created_bot_send(bot, chat_id, "Send the reward amount. Use 0 for a non-reward task.")
+                    elif step == "reward":
+                        try:
+                            reward = Decimal(text_value)
+                            if reward < 0 or not reward.is_finite():
+                                raise InvalidOperation()
+                        except (InvalidOperation, ValueError):
+                            created_bot_send(bot, chat_id, "Send a valid reward amount of 0 or more.")
+                            return jsonify({"ok": True})
+                        state_data["reward"] = str(reward)
+                        admin_state["step"] = "success"
+                        created_bot_send(bot, chat_id, "Send the success message users see after completion.")
+                    elif step == "success":
+                        task_link = state_data.get("link", "")
+                        task_type = "channel" if "t.me/" in task_link or task_link.startswith("@") else "link"
+                        task = BotTask(
+                            bot_id=bot.id,
+                            title=state_data["title"],
+                            description=state_data.get("description", ""),
+                            link=task_link,
+                            reward=Decimal(state_data["reward"]),
+                            success_message=text_value[:500],
+                            task_type=task_type,
+                        )
+                        db.session.add(task)
+                        current_settings.pop("admin_state", None)
+                        config.settings = current_settings
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Task added: {task.title}\nReward: {task.reward}", {"inline_keyboard": [[{"text": "Back to Tasks Settings", "callback_data": "created_admin:tasks"}]]})
+                        return jsonify({"ok": True})
+                    config.settings = current_settings
+                    db.session.commit()
+                    return jsonify({"ok": True})
             if text_value.startswith("/start"):
                 member_status = telegram_request(
                     "getChatMember",
