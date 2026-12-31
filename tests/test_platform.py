@@ -1,0 +1,60 @@
+import os
+import unittest
+import uuid
+
+os.environ.setdefault("SECRET_KEY", "botworld-tests")
+os.environ.setdefault("FERNET_KEY", "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
+os.environ.setdefault("DATABASE_URL", "sqlite:////tmp/botworld-tests.db")
+
+import app as botworld
+
+
+class ProjectPolicyTests(unittest.TestCase):
+    def test_project_type_detection(self):
+        self.assertEqual(botworld.infer_project_type("Build a responsive website"), "website")
+        self.assertEqual(botworld.infer_project_type("Create a Telegram Mini App"), "mini_app")
+        self.assertEqual(botworld.infer_project_type("Create a Telegram bot"), "telegram_bot")
+
+    def test_restricted_project_types_are_blocked(self):
+        self.assertTrue(botworld.ai_request_is_restricted("Build a gambling app"))
+        self.assertTrue(botworld.ai_request_is_restricted("Create an AI chatbot product"))
+        self.assertTrue(botworld.ai_request_is_restricted("Create a bot creator platform"))
+        self.assertFalse(botworld.ai_request_is_restricted("Create a study planner website"))
+
+    def test_token_encryption_round_trip(self):
+        token = "123456789:TEST_TOKEN_SHOULD_NOT_BE_LOGGED"
+        encrypted = botworld.encrypt_token(token)
+        self.assertNotEqual(encrypted, token)
+        self.assertEqual(botworld.decrypt_token(encrypted), token)
+
+
+class PublishedWebsiteTests(unittest.TestCase):
+    def test_published_site_is_sandboxed(self):
+        slug = "ci-" + uuid.uuid4().hex
+        with botworld.app.app_context():
+            item = botworld.PublishedApp(
+                project_id=1,
+                owner_id=1,
+                slug=slug,
+                title="CI Test Site",
+                html_content="<html><head></head><body><h1>CI Test</h1></body></html>",
+                css_content="body { font-family: sans-serif; }",
+                js_content="console.log('ready');",
+                published=True,
+            )
+            botworld.db.session.add(item)
+            botworld.db.session.commit()
+            try:
+                response = botworld.app.test_client().get("/p/" + slug)
+                self.assertEqual(response.status_code, 200)
+                body = response.get_data(as_text=True)
+                self.assertIn("sandbox='allow-scripts allow-forms allow-popups'", body)
+                self.assertIn("CI Test Site", body)
+                self.assertIn("Content-Security-Policy", response.headers)
+            finally:
+                botworld.db.session.delete(item)
+                botworld.db.session.commit()
+
+
+if __name__ == "__main__":
+    unittest.main()
