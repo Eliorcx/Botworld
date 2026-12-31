@@ -971,6 +971,32 @@ def created_bot_webhook(bot_id):
                 created_bot_send(bot, chat_id, f"{task.success_message}\nReward added: {task.reward}")
                 telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task completed."})
                 return jsonify({"ok": True})
+            if data.startswith("withdrawal_approve:") or data.startswith("withdrawal_reject:"):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
+                    return jsonify({"ok": True})
+                request_id = int(data.split(":", 1)[1])
+                withdrawal = BotWithdrawal.query.filter_by(id=request_id, bot_id=bot.id, status="pending").first()
+                if not withdrawal:
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "This request has already been processed.", "show_alert": True})
+                    return jsonify({"ok": True})
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=withdrawal.telegram_id).first()
+                if data.startswith("withdrawal_approve:"):
+                    withdrawal.status = "approved"
+                    result_text = "Your withdrawal request has been approved."
+                else:
+                    withdrawal.status = "rejected"
+                    if person:
+                        person.balance = Decimal(str(person.balance or "0")) + withdrawal.amount
+                    result_text = "Your withdrawal request was rejected. The amount has been returned to your balance."
+                db.session.commit()
+                if person:
+                    try:
+                        created_bot_send(bot, person.telegram_id, result_text)
+                    except Exception:
+                        pass
+                created_bot_send(bot, chat_id, f"Withdrawal #{request_id} marked {withdrawal.status}.")
+                telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Updated."})
+                return jsonify({"ok": True})
             if data.startswith("task_remove:"):
                 if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
@@ -1113,6 +1139,23 @@ def created_bot_webhook(bot_id):
                         config.settings = settings
                         db.session.commit()
                         created_bot_send(bot, chat_id, "Telegram channel Auto Verify is now " + ("ON" if settings["auto_verify_channels"] else "OFF") + ". The bot must be an administrator in each channel.")
+                elif action == "withdrawal":
+                    created_bot_send(bot, chat_id, "💸 WITHDRAWAL SETTINGS", {"inline_keyboard": [
+                        [{"text": "Set Minimum", "callback_data": "created_admin:earning_min"}],
+                        [{"text": "Set Maximum", "callback_data": "created_admin:earning_max"}],
+                        [{"text": "View Pending Requests", "callback_data": "created_admin:withdrawal_pending"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action == "withdrawal_pending":
+                    pending_requests = BotWithdrawal.query.filter_by(bot_id=bot.id, status="pending").order_by(BotWithdrawal.created_at.asc()).limit(30).all()
+                    if not pending_requests:
+                        created_bot_send(bot, chat_id, "There are no pending withdrawal requests.", {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:withdrawal"}]]})
+                    else:
+                        for item in pending_requests:
+                            created_bot_send(bot, chat_id, f"💸 Withdrawal #{item.id}\nUser: {item.telegram_id}\nAmount: {item.amount} {item.currency}\nDetails: {item.details[:700]}", {"inline_keyboard": [
+                                [{"text": "Approve", "callback_data": f"withdrawal_approve:{item.id}"}],
+                                [{"text": "Reject", "callback_data": f"withdrawal_reject:{item.id}"}],
+                            ]})
                 elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "statistics", "broadcast"):
                     labels = {
                         "earning": "EARNING SETTINGS",
