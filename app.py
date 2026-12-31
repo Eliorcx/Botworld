@@ -1934,12 +1934,14 @@ def created_bot_missing_channels(bot, telegram_id, settings):
     return missing
 
 
-def created_bot_join_keyboard(channels):
+def created_bot_join_keyboard(channels, settings=None):
     rows = []
     for channel in channels:
         username = channel.lstrip("@")
         url = channel if channel.startswith("https://t.me/") else f"https://t.me/{username}"
         rows.append([{"text": f"Join {username}", "url": url}])
+    for index, link in enumerate((settings or {}).get("whatsapp_channels", []), start=1):
+        rows.append([{"text": f"WhatsApp Channel {index}", "url": link}])
     rows.append([{"text": "✅ I've Joined", "callback_data": "created_verify"}])
     return {"inline_keyboard": rows}
 
@@ -2674,7 +2676,7 @@ def created_bot_webhook(bot_id):
                     created_bot_send(
                         bot, chat_id,
                         "📢 Kindly join all compulsory channels, then tap I've Joined.",
-                        created_bot_join_keyboard(missing_channels),
+                        created_bot_join_keyboard(missing_channels, current_settings),
                     )
                     return jsonify({"ok": True})
                 person.first_name = actor.get("first_name")
@@ -2692,7 +2694,9 @@ def created_bot_webhook(bot_id):
                     if current_settings.get("welcome_photo_file_id"):
                         created_bot_send_photo(bot, chat_id, current_settings["welcome_photo_file_id"], welcome_text, created_bot_menu(bot))
                     else:
-                        created_bot_send(bot, chat_id, welcome_text, created_bot_menu(bot))
+                        if current_settings.get("whatsapp_channels"):
+                        created_bot_send(bot, chat_id, "📲 Optional WhatsApp channels:", created_bot_join_keyboard([], current_settings))
+                    created_bot_send(bot, chat_id, welcome_text, created_bot_menu(bot))
             elif text_value == "/admin":
                 if not is_created_bot_admin(bot, actor["id"]):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner and approved admins.")
