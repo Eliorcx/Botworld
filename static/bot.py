@@ -342,10 +342,57 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif query.data == "mybots":
             bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all()
             if not bots:
-                text = "📂 You have not connected any bots yet."
+                await query.edit_message_text("📂 You have not connected any bots yet.", reply_markup=main_menu())
             else:
-                text = "📂 YOUR BOTS\n\n" + "\n\n".join(f"{b.name} (@{b.username})\nStatus: {'Active' if b.active else 'Stopped'}" for b in bots)
-            await query.edit_message_text(text, reply_markup=main_menu())
+                rows = []
+                for item in bots:
+                    rows.append([
+                        InlineKeyboardButton(f"{item.name} (@{item.username})", callback_data=f"createdbot_detail_{item.id}"),
+                        InlineKeyboardButton("🗑 Delete", callback_data=f"createdbot_delete_{item.id}"),
+                    ])
+                rows.append([InlineKeyboardButton("⬅️ Main Menu", callback_data="home")])
+                await query.edit_message_text("📂 YOUR BOTS\nSelect a bot to view its details. Each bot also has a Delete action.", reply_markup=InlineKeyboardMarkup(rows))
+        elif query.data.startswith("createdbot_detail_"):
+            bot_id = int(query.data.rsplit("_", 1)[1])
+            created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+            if not created:
+                await query.answer("Bot not found.", show_alert=True)
+                return
+            connected = created.created_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if created.created_at else "Unknown"
+            await query.edit_message_text(
+                f"🤖 {created.name} (@{created.username})\n\nAPI Token: ••••••••••••••••\nConnected: {connected}\nStatus: {'Active' if created.active else 'Stopped'}",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("👁 Reveal Token", callback_data=f"createdbot_reveal_{created.id}")],
+                    [InlineKeyboardButton("🗑 Delete Bot", callback_data=f"createdbot_delete_{created.id}")],
+                    [InlineKeyboardButton("⬅️ My Bots", callback_data="mybots")],
+                ]),
+            )
+        elif query.data.startswith("createdbot_reveal_"):
+            bot_id = int(query.data.rsplit("_", 1)[1])
+            created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+            if not created:
+                await query.answer("Bot not found.", show_alert=True)
+                return
+            token_value = decrypt_token(created.encrypted_token)
+            await context.bot.send_message(
+                chat_id=query.from_user.id,
+                text=f"🔐 API token for @{created.username}\n\n{token_value}\n\nKeep this token private.",
+            )
+            await query.answer("Token sent in this private chat.")
+        elif query.data.startswith("createdbot_delete_"):
+            bot_id = int(query.data.rsplit("_", 1)[1])
+            created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+            if not created:
+                await query.answer("Bot not found.", show_alert=True)
+                return
+            try:
+                telegram_request("deleteWebhook", token=decrypt_token(created.encrypted_token), payload={"drop_pending_updates": False})
+            except Exception:
+                pass
+            created.active = False
+            created.deleted = True
+            db.session.commit()
+            await query.edit_message_text("Bot deleted from your BOT WORLD account.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ My Bots", callback_data="mybots")]]))
         elif query.data == "premium":
             await query.edit_message_text(
                 "⭐ BOT WORLD PREMIUM\n\n• Unlimited bot creation\n• No watermark\n"
