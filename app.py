@@ -965,9 +965,9 @@ def infer_project_type(prompt):
     text_value = prompt.lower()
     if "mini app" in text_value or "mini-app" in text_value or "telegram web app" in text_value:
         return "mini_app"
-    if "website" in text_value or "web site" in text_value or "landing page" in text_value:
+    if "website" in text_value or "web site" in text_value or "landing page" in text_value or "web app" in text_value:
         return "website"
-    if "telegram bot" in text_value or text_value.startswith("create a bot") or "bot that" in text_value:
+    if "bot" in text_value:
         return "telegram_bot"
     return "undetermined"
 
