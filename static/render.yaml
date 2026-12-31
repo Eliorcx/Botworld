@@ -34,5 +34,9 @@ services:
         sync: false
       - key: DEFAULT_CURRENCY
         value: NGN
+      - key: DEFAULT_WITHDRAWAL_MINIMUM
+        value: 0
+      - key: DEFAULT_WITHDRAWAL_MAXIMUM
+        value: 0
       - key: SUPPORT_USERNAME
         value: Elior_plus
