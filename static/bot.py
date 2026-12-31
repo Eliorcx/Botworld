@@ -14,7 +14,7 @@ from telegram.ext import (
 from app import (
     app, db, User, CreatedBot, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
-    encrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook
+    encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook
 )
 
 logging.basicConfig(
@@ -497,6 +497,12 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if action == "ban":
                     if user.telegram_id not in banned:
                         banned.append(user.telegram_id)
+                    previous_states = setting_value("botworld_ban_bot_states", {})
+                    previous_states[str(user.telegram_id)] = {
+                        str(item.id): bool(item.active)
+                        for item in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all()
+                    }
+                    save_setting("botworld_ban_bot_states", previous_states)
                     for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
                         bot.active = False
                     save_setting("botworld_banned_users", banned)
@@ -513,6 +519,19 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 banned = [item for item in banned if item != user.telegram_id]
                 save_setting("botworld_banned_users", banned)
+                previous_states = setting_value("botworld_ban_bot_states", {})
+                restore = previous_states.pop(str(user.telegram_id), {})
+                save_setting("botworld_ban_bot_states", previous_states)
+                for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
+                    should_run = bool(restore.get(str(bot.id), False))
+                    if should_run:
+                        try:
+                            configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
+                        except Exception:
+                            bot.active = False
+                    else:
+                        bot.active = False
+                db.session.commit()
                 await update.message.reply_text("User unbanned.")
                 try:
                     await context.bot.send_message(user.telegram_id, "Your account has been unbanned. All features of BOT WORLD have been activated again.")
