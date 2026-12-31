@@ -110,11 +110,21 @@ class BotMember(db.Model):
     verified = db.Column(db.Boolean, default=False)
     referred_by = db.Column(db.BigInteger)
     last_bonus_at = db.Column(db.DateTime(timezone=True))
+    device_verified = db.Column(db.Boolean, default=False)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
     )
     __table_args__ = (db.UniqueConstraint("bot_id", "telegram_id", name="uq_bot_member_identity"),)
+
+
+class BotDevice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    device_id = db.Column(db.String(80), nullable=False)
+    telegram_id = db.Column(db.BigInteger, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (db.UniqueConstraint("bot_id", "device_id", name="uq_bot_device_identity"),)
 
 
 class BotTask(db.Model):
@@ -252,6 +262,28 @@ def telegram_request(method, token=None, payload=None):
         raise ValueError(data.get("description", "Telegram request failed."))
 
     return data["result"]
+
+
+def verify_webapp_data_for_token(init_data, token):
+    if not init_data or not token:
+        return None
+    try:
+        parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
+        received_hash = parsed.pop("hash", None)
+        if not received_hash:
+            return None
+        auth_date = int(parsed.get("auth_date", "0"))
+        if auth_date <= 0 or abs(int(datetime.now(timezone.utc).timestamp()) - auth_date) > 86400:
+            return None
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(parsed.items()))
+        secret_key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+        expected_hash = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_hash, received_hash):
+            return None
+        user_data = json.loads(parsed.get("user", "{}"))
+        return user_data if user_data.get("id") else None
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
 
 
 def verify_telegram_init_data(init_data):
