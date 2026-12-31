@@ -1006,7 +1006,7 @@ def ai_request_is_restricted(prompt):
         "gambling", "weapon", "firearm", "explosive", "drug marketplace",
     )
     excluded_project_types = (
-        "ai chatbot", "chatbot product", "bot creator platform",
+        "ai chatbot", "chatbot", "conversational ai", "bot creator platform",
         "bot builder platform", "group bot",
     )
     return any(term in text_value for term in restricted_terms + excluded_project_types)
