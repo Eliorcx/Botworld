@@ -94,9 +94,9 @@ def process_ai_queue(batch_size=5):
                 except Exception:
                     answer, generated, error_code = None, None, "temporary_failure"
 
-            if error_code == "restricted_output":
+            if error_code in ("restricted_output", "configuration_failed"):
                 job.status = "failed"
-                job.last_error_code = "restricted_output"
+                job.last_error_code = error_code
                 project.status = "attention"
                 placeholder = AIProjectMessage.query.filter(
                     AIProjectMessage.project_id == project.id,
@@ -104,7 +104,9 @@ def process_ai_queue(batch_size=5):
                     AIProjectMessage.content.like("Your request has been saved.%"),
                 ).order_by(AIProjectMessage.created_at.asc()).first()
                 if placeholder:
-                    placeholder.content = "This generated project did not pass BOT WORLD's safety checks. Please revise the project request."
+                    placeholder.content = ("This generated project did not pass BOT WORLD's safety checks. Please revise the project request."
+                                            if error_code == "restricted_output"
+                                            else "The bot configuration could not be applied. Please revise the project details and try again.")
                 db.session.commit()
                 processed += 1
                 continue
