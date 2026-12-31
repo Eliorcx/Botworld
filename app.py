@@ -281,6 +281,11 @@ def require_user(function):
                 "error": "Telegram authentication failed."
             }), 401
 
+        banned_setting = AppSetting.query.filter_by(key="botworld_banned_users").first()
+        banned_ids = banned_setting.value if banned_setting and isinstance(banned_setting.value, list) else []
+        if user.telegram_id in [int(item) for item in banned_ids]:
+            return jsonify({"ok": False, "error": "Your account has been banned. All features have been stopped."}), 403
+
         # Mini App access is deliberately restricted server-side while the
         # platform owner is testing the unreleased workspace.
         if not is_owner(user):
