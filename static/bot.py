@@ -13,7 +13,7 @@ from telegram.ext import (
 )
 
 from app import (
-    app, db, User, CreatedBot, BotMember, AppSetting, SupportMessage, OWNER_ID,
+    app, db, User, CreatedBot, BotMember, AppSetting, SupportMessage, PublishedApp, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
     encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook, enforce_user_plan,
     ai_request_is_restricted
@@ -799,8 +799,14 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         banned.append(user.telegram_id)
                     previous_states = setting_value("botworld_ban_bot_states", {})
                     previous_states[str(user.telegram_id)] = {
-                        str(item.id): bool(item.active)
-                        for item in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all()
+                        "bots": {
+                            str(item.id): bool(item.active)
+                            for item in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all()
+                        },
+                        "published_apps": {
+                            str(item.id): bool(item.published)
+                            for item in PublishedApp.query.filter_by(owner_id=user.id).all()
+                        },
                     }
                     save_setting("botworld_ban_bot_states", previous_states)
                     for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
@@ -809,6 +815,8 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         except Exception:
                             pass
                         bot.active = False
+                    for site in PublishedApp.query.filter_by(owner_id=user.id).all():
+                        site.published = False
                     save_setting("botworld_banned_users", banned)
                     db.session.commit()
                     await update.message.reply_text("User banned. All their connected bots have been stopped.")
@@ -826,9 +834,13 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 previous_states = setting_value("botworld_ban_bot_states", {})
                 restore = previous_states.pop(str(user.telegram_id), {})
                 save_setting("botworld_ban_bot_states", previous_states)
+                bot_restore = restore.get("bots", restore) if isinstance(restore, dict) else {}
+                website_restore = restore.get("published_apps", {}) if isinstance(restore, dict) else {}
                 restored_all = True
+                for site in PublishedApp.query.filter_by(owner_id=user.id).all():
+                    site.published = bool(website_restore.get(str(site.id), False))
                 for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
-                    should_run = bool(restore.get(str(bot.id), False))
+                    should_run = bool(bot_restore.get(str(bot.id), False))
                     if should_run:
                         try:
                             started = configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
