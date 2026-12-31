@@ -860,6 +860,12 @@ def created_bot_api(bot, method, payload=None):
 
 
 
+def is_created_bot_admin(bot, telegram_id):
+    if int(telegram_id) == int(bot.owner.telegram_id):
+        return True
+    return BotAdmin.query.filter_by(bot_id=bot.id, telegram_id=int(telegram_id)).first() is not None
+
+
 def created_bot_owner_panel():
     return {"inline_keyboard": [
         [{"text": "💰 Balance", "callback_data": "created_admin:balance"}],
@@ -966,7 +972,7 @@ def created_bot_webhook(bot_id):
                 telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task completed."})
                 return jsonify({"ok": True})
             if data.startswith("task_remove:"):
-                if int(actor.get("id", 0)) != int(bot.owner.telegram_id):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
                 task_id = int(data.split(":", 1)[1])
                 task = BotTask.query.filter_by(id=task_id, bot_id=bot.id).first()
@@ -978,7 +984,7 @@ def created_bot_webhook(bot_id):
                 return jsonify({"ok": True})
             if data.startswith("created_admin:"):
                 action = data.split(":", 1)[1]
-                if int(actor.get("id", 0)) != int(bot.owner.telegram_id):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
                     telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Owner access only.", "show_alert": True})
                     return jsonify({"ok": True})
                 config.settings = dict(config.settings or {})
@@ -1021,6 +1027,32 @@ def created_bot_webhook(bot_id):
                 elif action == "balance":
                     count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
                     created_bot_send(bot, chat_id, f"💰 BALANCE OVERVIEW\n\nRegistered users: {count}\nBot owner: {bot.owner.special_id}")
+                elif action == "admins":
+                    admins = BotAdmin.query.filter_by(bot_id=bot.id).all()
+                    rows = [
+                        [{"text": "➕ Add Admin", "callback_data": "created_admin:admin_add"}],
+                        [{"text": "➖ Remove Admin", "callback_data": "created_admin:admin_remove"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]
+                    created_bot_send(bot, chat_id, "🛡 ADMIN MANAGEMENT
+
+" + "
+".join(f"Admin Telegram ID: {item.telegram_id}" for item in admins), {"inline_keyboard": rows})
+                elif action == "admin_add":
+                    settings["admin_state"] = {"type": "admin_add"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the Telegram ID of the person to add as an admin.")
+                elif action == "admin_remove":
+                    admins = BotAdmin.query.filter_by(bot_id=bot.id).all()
+                    rows = [[{"text": f"Remove {item.telegram_id}", "callback_data": f"created_admin:admin_remove_{item.telegram_id}"}] for item in admins]
+                    rows.append([{"text": "⬅️ Back", "callback_data": "created_admin:admins"}])
+                    created_bot_send(bot, chat_id, "Choose an admin to remove.", {"inline_keyboard": rows})
+                elif action.startswith("admin_remove_"):
+                    target_id = int(action.rsplit("_", 1)[1])
+                    BotAdmin.query.filter_by(bot_id=bot.id, telegram_id=target_id).delete(synchronize_session=False)
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Admin removed.", {"inline_keyboard": [[{"text": "Back to Admin Management", "callback_data": "created_admin:admins"}]]})
                 elif action == "tasks":
                     created_bot_send(bot, chat_id, "📋 TASKS SETTINGS", {"inline_keyboard": [
                         [{"text": "➕ Add Task", "callback_data": "created_admin:task_add"}],
@@ -1141,6 +1173,24 @@ def created_bot_webhook(bot_id):
             if admin_state:
                 step = admin_state.get("step")
                 state_data = admin_state.setdefault("data", {})
+                if admin_state.get("type") == "admin_add":
+                    try:
+                        target_id = int(text_value)
+                    except ValueError:
+                        created_bot_send(bot, chat_id, "Send a valid Telegram ID.")
+                        return jsonify({"ok": True})
+                    if target_id == int(bot.owner.telegram_id):
+                        created_bot_send(bot, chat_id, "The bot owner already has full admin access.")
+                    elif BotAdmin.query.filter_by(bot_id=bot.id, telegram_id=target_id).first():
+                        created_bot_send(bot, chat_id, "That user is already an admin.")
+                    else:
+                        db.session.add(BotAdmin(bot_id=bot.id, telegram_id=target_id, permissions={"all": True}))
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, "Admin added successfully.")
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    return jsonify({"ok": True})
                 if admin_state.get("type") == "set_number":
                     try:
                         number = Decimal(text_value)
@@ -1306,8 +1356,8 @@ def created_bot_webhook(bot_id):
                 else:
                     created_bot_send(bot, chat_id, f"Welcome to {bot.name}! Choose an option:", created_bot_menu())
             elif text_value == "/admin":
-                if int(actor["id"]) != int(bot.owner.telegram_id):
-                    created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner.")
+                if not is_created_bot_admin(bot, actor["id"]):
+                    created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner and approved admins.")
                 else:
                     created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL", created_bot_owner_panel())
             elif user_state:
