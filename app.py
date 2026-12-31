@@ -1551,6 +1551,43 @@ def apply_generated_bot_config(project, owner_id, generated):
     return bot
 
 
+def validate_generated_website(generated):
+    html_content = str(generated.get("html", "")).strip()
+    css_content = str(generated.get("css", "") or "")
+    js_content = str(generated.get("js", "") or "")
+    if len(html_content) < 40 or len(html_content) > 1_000_000:
+        return "invalid_generated_html"
+    if len(css_content) > 500_000 or len(js_content) > 500_000:
+        return "generated_assets_too_large"
+    if "<html" not in html_content.lower() and "<body" not in html_content.lower():
+        return "invalid_generated_html"
+    node_path = shutil.which("node")
+    if node_path and js_content.strip():
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as temporary:
+                temporary.write(js_content)
+                temporary_path = temporary.name
+            result = subprocess.run(
+                [node_path, "--check", temporary_path],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if result.returncode != 0:
+                return "invalid_generated_javascript"
+        except (OSError, subprocess.SubprocessError):
+            return "website_validation_unavailable"
+        finally:
+            if temporary_path:
+                try:
+                    os.unlink(temporary_path)
+                except OSError:
+                    pass
+    return None
+
+
 def groq_generate_website(project, prompt):
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
@@ -1598,6 +1635,9 @@ def groq_generate_website(project, prompt):
         return None, "invalid_generated_output"
     if ai_request_is_restricted(json.dumps(generated, ensure_ascii=False)):
         return None, "restricted_output"
+    validation_error = validate_generated_website(generated)
+    if validation_error:
+        return None, validation_error
     return {
         "title": str(generated.get("title") or project.name)[:180],
         "html": str(generated.get("html", ""))[:1000000],
