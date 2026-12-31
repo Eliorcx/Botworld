@@ -1,5 +1,6 @@
 import os
 import logging
+import requests
 from datetime import datetime, timezone, timedelta
 
 from telegram import (
@@ -425,6 +426,71 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("BOT WORLD MAIN MENU", reply_markup=main_menu())
 
 
+async def receive_broadcast_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not platform_owner(update.effective_user.id):
+        return
+    if context.user_data.get("owner_action") != "broadcast_text":
+        await update.message.reply_text("Open the owner Broadcast option first, then choose an audience.")
+        return
+
+    audience = context.user_data.pop("broadcast_audience", "users")
+    context.user_data.pop("owner_action", None)
+    message = update.message
+    caption = (message.caption or "")[:1000]
+    media_method = None
+    media_field = None
+    file_id = None
+    if message.photo:
+        media_method, media_field, file_id = "sendPhoto", "photo", message.photo[-1].file_id
+    elif message.video:
+        media_method, media_field, file_id = "sendVideo", "video", message.video.file_id
+    elif message.document:
+        media_method, media_field, file_id = "sendDocument", "document", message.document.file_id
+    elif message.audio:
+        media_method, media_field, file_id = "sendAudio", "audio", message.audio.file_id
+    elif message.voice:
+        media_method, media_field, file_id = "sendVoice", "voice", message.voice.file_id
+    if not file_id:
+        await update.message.reply_text("That media type is not supported for broadcast.")
+        return
+
+    sent = 0
+    failed = 0
+    if audience in ("users", "both"):
+        for recipient in User.query.all():
+            try:
+                await context.bot.copy_message(
+                    chat_id=recipient.telegram_id,
+                    from_chat_id=update.effective_chat.id,
+                    message_id=message.message_id,
+                )
+                sent += 1
+            except TelegramError:
+                failed += 1
+
+    if audience in ("bots", "both"):
+        telegram_file = await context.bot.get_file(file_id)
+        file_bytes = bytes(await telegram_file.download_as_bytearray())
+        filename = "broadcast-media"
+        mime_type = "application/octet-stream"
+        for created in CreatedBot.query.filter_by(active=True, deleted=False).all():
+            token_value = decrypt_token(created.encrypted_token)
+            members = BotMember.query.filter_by(bot_id=created.id, verified=True).all()
+            for recipient in members:
+                try:
+                    requests.post(
+                        f"https://api.telegram.org/bot{token_value}/{media_method}",
+                        data={"chat_id": recipient.telegram_id, "caption": caption},
+                        files={media_field: (filename, file_bytes, mime_type)},
+                        timeout=30,
+                    ).raise_for_status()
+                    sent += 1
+                except requests.RequestException:
+                    failed += 1
+
+    await update.message.reply_text(f"Media broadcast finished. Sent: {sent}. Failed: {failed}.")
+
+
 async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if context.user_data.get("awaiting_support_message"):
         context.user_data.pop("awaiting_support_message", None)
@@ -767,6 +833,7 @@ def run():
     application.add_handler(CommandHandler("admin", admin))
     application.add_handler(CommandHandler("cancel", cancel))
     application.add_handler(CallbackQueryHandler(menu_callback))
+    application.add_handler(MessageHandler(filters.PHOTO | filters.VIDEO | filters.Document.ALL | filters.AUDIO | filters.VOICE, receive_broadcast_media))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_bot_token))
     application.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
 
