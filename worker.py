@@ -13,6 +13,8 @@ from app import (
     AIProjectMessage,
     groq_project_reply,
     groq_generate_website,
+    groq_generate_bot_config,
+    apply_generated_bot_config,
     groq_transcribe_audio,
     AIProjectAttachment,
     publish_generated_website,
@@ -78,6 +80,9 @@ def process_ai_queue(batch_size=5):
                     if job.job_type == "website_build":
                         generated, error_code = groq_generate_website(project, job.prompt)
                         answer = None
+                    elif job.job_type == "bot_build":
+                        generated, error_code = groq_generate_bot_config(project, job.prompt)
+                        answer = None
                     else:
                         answer, error_code = groq_project_reply(project, job.prompt)
                         generated = None
@@ -85,6 +90,27 @@ def process_ai_queue(batch_size=5):
                     answer, generated, error_code = None, None, "temporary_failure"
                 except Exception:
                     answer, generated, error_code = None, None, "temporary_failure"
+
+            if job.job_type == "bot_build" and generated:
+                try:
+                    created = apply_generated_bot_config(project, job.user_id, generated)
+                    answer = f"Your Telegram bot @{created.username} has been configured. Open it and send /start to test it."
+                    placeholder = AIProjectMessage.query.filter(
+                        AIProjectMessage.project_id == project.id,
+                        AIProjectMessage.role == "assistant",
+                        AIProjectMessage.content.like("Your request has been saved.%"),
+                    ).order_by(AIProjectMessage.created_at.asc()).first()
+                    if placeholder:
+                        placeholder.content = answer
+                    else:
+                        db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=answer))
+                    job.status = "completed"
+                    job.last_error_code = None
+                    db.session.commit()
+                    processed += 1
+                    continue
+                except Exception:
+                    answer, generated, error_code = None, None, "configuration_failed"
 
             if job.job_type == "website_build" and generated:
                 base_url = job.public_base_url or os.getenv("PUBLIC_BASE_URL") or MINI_APP_URL or os.getenv("WEBHOOK_BASE_URL", "")
