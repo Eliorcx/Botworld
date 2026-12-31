@@ -630,6 +630,16 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
         return
 
+    with app.app_context():
+        current_user = get_or_create_user(update.effective_user)
+        banned_ids = {str(value) for value in setting_value("botworld_banned_users", [])}
+        if str(current_user.telegram_id) in banned_ids and not platform_owner(update.effective_user.id):
+            await update.message.reply_text(
+                "Your account has been banned. All features have been stopped.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Request an Appeal", callback_data="appeal")]]),
+            )
+            return
+
     action = context.user_data.get("owner_action")
     if action:
         if not platform_owner(update.effective_user.id):
