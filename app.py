@@ -2076,7 +2076,7 @@ def created_bot_webhook(bot_id):
             if created_at and created_at.tzinfo is None:
                 created_at = created_at.replace(tzinfo=timezone.utc)
             if created_at and (utcnow() - created_at).total_seconds() < 300:
-                return jsonify({"ok": True, "duplicate": True})
+                return jsonify({"ok": False, "retry": True}), 503
         if existing_update:
             existing_update.status = "processing"
             existing_update.created_at = utcnow()
