@@ -1558,30 +1558,39 @@ def validate_generated_website(generated):
         return "generated_assets_too_large"
     if "<html" not in html_content.lower() and "<body" not in html_content.lower():
         return "invalid_generated_html"
-    node_path = shutil.which("node")
-    if node_path and js_content.strip():
-        temporary_path = None
-        try:
-            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as temporary:
-                temporary.write(js_content)
-                temporary_path = temporary.name
-            result = subprocess.run(
-                [node_path, "--check", temporary_path],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            if result.returncode != 0:
+    if js_content.strip():
+        node_path = shutil.which("node")
+        if node_path:
+            temporary_path = None
+            try:
+                with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as temporary:
+                    temporary.write(js_content)
+                    temporary_path = temporary.name
+                result = subprocess.run(
+                    [node_path, "--check", temporary_path],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if result.returncode != 0:
+                    return "invalid_generated_javascript"
+            except (OSError, subprocess.SubprocessError):
+                return "website_validation_unavailable"
+            finally:
+                if temporary_path:
+                    try:
+                        os.unlink(temporary_path)
+                    except OSError:
+                        pass
+        else:
+            try:
+                import esprima
+                esprima.parseScript(js_content)
+            except ImportError:
+                return "website_validation_unavailable"
+            except Exception:
                 return "invalid_generated_javascript"
-        except (OSError, subprocess.SubprocessError):
-            return "website_validation_unavailable"
-        finally:
-            if temporary_path:
-                try:
-                    os.unlink(temporary_path)
-                except OSError:
-                    pass
     return None
 
 
