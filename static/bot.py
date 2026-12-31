@@ -13,7 +13,7 @@ from telegram.ext import (
 )
 
 from app import (
-    app, db, User, CreatedBot, AppSetting, SupportMessage, OWNER_ID,
+    app, db, User, CreatedBot, BotMember, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
     encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook, enforce_user_plan
 )
