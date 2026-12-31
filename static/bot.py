@@ -182,6 +182,8 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             deleted = CreatedBot.query.filter_by(owner_id=user.id, deleted=True).count()
             plan = "Premium" if is_premium(user) else "Free"
             expiry = user.premium_until
+            if expiry and expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
             expiry_text = expiry.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if expiry else "Not active"
             await query.edit_message_text(
                 "👤 MY ACCOUNT\n\n"
@@ -231,7 +233,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "• More premium features\n\n"
                 "Contact the platform owner for activation.",
                 reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("💎 Get Premium Now", url=f"https://t.me/{SUPPORT_USERNAME}")
+                    InlineKeyboardButton("💎 Get Premium Now", url="https://t.me/Elior_plus")
                 ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
             )
         elif query.data == "stats":
@@ -310,7 +312,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Bot Name: {details.get('first_name', 'Telegram Bot')}\n"
             f"Bot Username: @{details['username']}\n"
             f"Connection Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}\n"
-            "Status: Active\n\n"
+            "Status: Token validated and stored. Runtime activation is not yet configured.\n\n"
             "Your token has been stored securely."
         )
     except Exception:
