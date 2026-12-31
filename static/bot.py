@@ -634,8 +634,23 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not bot:
                     await update.message.reply_text("Bot Not Found.")
                     return
-                bot.active = action == "start_bot"
-                db.session.commit()
+                if action == "start_bot":
+                    try:
+                        runtime_active = configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
+                    except Exception:
+                        runtime_active = False
+                    if not runtime_active:
+                        bot.active = False
+                        db.session.commit()
+                        await update.message.reply_text("The bot could not be started. Check WEBHOOK_BASE_URL and the bot's webhook configuration.")
+                        return
+                else:
+                    try:
+                        telegram_request("deleteWebhook", token=decrypt_token(bot.encrypted_token), payload={"drop_pending_updates": False})
+                    except Exception:
+                        pass
+                    bot.active = False
+                    db.session.commit()
                 await update.message.reply_text(f"@{bot.username} is now {'started' if bot.active else 'stopped'}.")
                 return
         return
