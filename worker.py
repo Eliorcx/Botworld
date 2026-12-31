@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from datetime import timedelta
 
@@ -11,6 +12,9 @@ from app import (
     AIProject,
     AIProjectMessage,
     groq_project_reply,
+    groq_generate_website,
+    publish_generated_website,
+    MINI_APP_URL,
     utcnow,
 )
 
@@ -39,11 +43,36 @@ def process_ai_queue(batch_size=5):
                 continue
 
             try:
-                answer, error_code = groq_project_reply(project, job.prompt)
+                if job.job_type == "website_build":
+                    generated, error_code = groq_generate_website(project, job.prompt)
+                    answer = None
+                else:
+                    answer, error_code = groq_project_reply(project, job.prompt)
+                    generated = None
             except requests.RequestException:
-                answer, error_code = None, "temporary_failure"
+                answer, generated, error_code = None, None, "temporary_failure"
             except Exception:
-                answer, error_code = None, "temporary_failure"
+                answer, generated, error_code = None, None, "temporary_failure"
+
+            if job.job_type == "website_build" and generated:
+                base_url = job.public_base_url or os.getenv("PUBLIC_BASE_URL") or MINI_APP_URL or os.getenv("WEBHOOK_BASE_URL", "")
+                if not base_url:
+                    answer = None
+                    error_code = "publish_url_missing"
+                else:
+                    url = publish_generated_website(project, job.user_id, generated, base_url)
+                    answer = "Your website has been published: " + url
+                    db.session.add(AIProjectMessage(
+                        project_id=project.id,
+                        role="assistant",
+                        content=answer,
+                    ))
+                    job.status = "completed"
+                    job.last_error_code = None
+                    project.updated_at = utcnow()
+                    db.session.commit()
+                    processed += 1
+                    continue
 
             if answer:
                 placeholder = AIProjectMessage.query.filter(
