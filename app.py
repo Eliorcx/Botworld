@@ -1521,6 +1521,26 @@ def groq_generate_website(project, prompt):
     }, None
 
 
+def configure_miniapp_menu_button(project, url):
+    if project.project_type != "mini_app" or not project.bot_id:
+        return None
+    bot = CreatedBot.query.filter_by(id=project.bot_id, owner_id=project.user_id, deleted=False).first()
+    if not bot:
+        return False
+    try:
+        telegram_request("setChatMenuButton", token=decrypt_token(bot.encrypted_token), payload={
+            "menu_button": {
+                "type": "web_app",
+                "text": "Open App",
+                "web_app": {"url": url},
+            }
+        })
+        return True
+    except Exception:
+        app.logger.warning("Mini App menu button setup failed for project_id=%s", project.id)
+        return False
+
+
 def publish_generated_website(project, owner_id, generated, public_base_url):
     slug = secrets.token_hex(7)
     published = PublishedApp(
@@ -1640,22 +1660,13 @@ def build_ai_website(user, project_id):
         return jsonify({"ok": True, "queued": True, "message": "Website build saved. It will resume automatically when AI capacity is available."}), 202
     public_base_url = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/") or request.host_url.rstrip("/")
     url = publish_generated_website(project, user.id, generated, public_base_url)
-    if project.project_type == "mini_app" and project.bot_id:
-        linked_bot = db.session.get(CreatedBot, project.bot_id)
-        if linked_bot:
-            try:
-                telegram_request("setChatMenuButton", token=decrypt_token(linked_bot.encrypted_token), payload={
-                    "menu_button": {
-                        "type": "web_app",
-                        "text": "Open App",
-                        "web_app": {"url": url},
-                    }
-                })
-            except Exception:
-                app.logger.warning("Mini App menu button setup failed for project_id=%s", project.id)
-    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content="Your website has been published: " + url))
+    menu_button_configured = configure_miniapp_menu_button(project, url)
+    publish_message = "Your website has been published: " + url
+    if project.project_type == "mini_app" and menu_button_configured is False:
+        publish_message += "\nThe Mini App is live, but Telegram's menu button was not configured. Check the bot's domain settings in BotFather and set the Web App URL manually."
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=publish_message))
     db.session.commit()
-    return jsonify({"ok": True, "queued": False, "url": url, "title": generated["title"]})
+    return jsonify({"ok": True, "queued": False, "url": url, "title": generated["title"], "miniapp_button_configured": menu_button_configured})
 
 
 # --------------------------------------------------
