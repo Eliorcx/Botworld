@@ -723,6 +723,10 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     }
                     save_setting("botworld_ban_bot_states", previous_states)
                     for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
+                        try:
+                            telegram_request("deleteWebhook", token=decrypt_token(bot.encrypted_token), payload={"drop_pending_updates": False})
+                        except Exception:
+                            pass
                         bot.active = False
                     save_setting("botworld_banned_users", banned)
                     db.session.commit()
