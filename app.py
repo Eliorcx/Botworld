@@ -429,6 +429,44 @@ def health():
     return jsonify({"ok": True, "service": "Botworld"})
 
 
+@app.get("/device/<int:bot_id>")
+def device_verification_page(bot_id):
+    return send_from_directory("static", "device.html")
+
+
+@app.post("/api/bots/<int:bot_id>/device/register")
+def register_bot_device(bot_id):
+    bot = CreatedBot.query.filter_by(id=bot_id, deleted=False, active=True).first()
+    if not bot:
+        return jsonify({"ok": False, "error": "Bot not found or inactive."}), 404
+    config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+    settings = config.settings if config and isinstance(config.settings, dict) else {}
+    if not settings.get("device_verification"):
+        return jsonify({"ok": False, "error": "Device verification is not enabled."}), 409
+    data = request.get_json(silent=True) or {}
+    device_id = str(data.get("device_id", "")).strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", device_id):
+        return jsonify({"ok": False, "error": "Invalid device registration."}), 400
+    telegram_user = verify_webapp_data_for_token(
+        request.headers.get("X-Telegram-Init-Data", ""),
+        decrypt_token(bot.encrypted_token),
+    )
+    if not telegram_user:
+        return jsonify({"ok": False, "error": "Telegram verification failed. Open this page inside the bot."}), 401
+    telegram_id = int(telegram_user["id"])
+    member = BotMember.query.filter_by(bot_id=bot.id, telegram_id=telegram_id, verified=True).first()
+    if not member:
+        return jsonify({"ok": False, "error": "Complete the bot's channel verification first."}), 403
+    existing = BotDevice.query.filter_by(bot_id=bot.id, device_id=device_id).first()
+    if existing and existing.telegram_id != telegram_id:
+        return jsonify({"ok": False, "error": "This device is already registered to another Telegram account for this bot."}), 409
+    if not existing:
+        db.session.add(BotDevice(bot_id=bot.id, device_id=device_id, telegram_id=telegram_id))
+    member.device_verified = True
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Device verified. Return to your bot and send /start."})
+
+
 @app.get("/api/status")
 def status():
     return jsonify({
