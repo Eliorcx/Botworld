@@ -599,6 +599,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "mo": timedelta(days=30 * amount),
                     }[unit]
                     now = datetime.now(timezone.utc)
+                    user.premium_activated_at = now
                     user.premium_until = now + delta
                     db.session.commit()
                     await update.message.reply_text(
