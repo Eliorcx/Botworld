@@ -1534,7 +1534,7 @@ def published_website(slug):
         "srcdoc=\"" + html_escape(document, quote=True) + "\"></iframe></body></html>"
     )
     response = Response(wrapped, mimetype="text/html")
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self';"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; connect-src https:; frame-src 'self'; form-action https:;"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
