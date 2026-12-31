@@ -1539,6 +1539,12 @@ def apply_generated_bot_config(project, owner_id, generated):
             reward=reward,
             task_type="channel" if "t.me/" in link or link.startswith("@") else "link",
         ))
+    db.session.add(AIProjectArtifact(
+        project_id=project.id,
+        file_name="bot-config.json",
+        language="json",
+        content=json.dumps(generated, ensure_ascii=False, indent=2),
+    ))
     project.status = "built"
     project.updated_at = utcnow()
     db.session.commit()
