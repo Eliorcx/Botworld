@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 import requests
-from flask import Flask, jsonify, request, send_from_directory, Response
+from flask import Flask, jsonify, request, send_from_directory, Response, g
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
@@ -103,6 +103,16 @@ class CreatedBot(db.Model):
     )
 
     owner = db.relationship("User", backref="created_bots")
+
+
+class BotProcessedUpdate(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    update_id = db.Column(db.BigInteger, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="processing")
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    processed_at = db.Column(db.DateTime(timezone=True))
+    __table_args__ = (db.UniqueConstraint("bot_id", "update_id", name="uq_bot_processed_update"),)
 
 
 class BotMember(db.Model):
@@ -2027,6 +2037,22 @@ def created_bot_send(bot, chat_id, text, reply_markup=None):
     return created_bot_api(bot, "sendMessage", payload)
 
 
+@app.after_request
+def mark_created_bot_update_processed(response):
+    record_id = getattr(g, "bot_update_record_id", None)
+    if record_id:
+        try:
+            record = db.session.get(BotProcessedUpdate, record_id)
+            if record:
+                record.status = "completed" if 200 <= response.status_code < 400 else "failed"
+                record.processed_at = utcnow()
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.warning("Could not finalize a processed Telegram update.")
+    return response
+
+
 @app.post("/webhook/<int:bot_id>")
 def created_bot_webhook(bot_id):
     bot = db.session.get(CreatedBot, bot_id)
@@ -2040,6 +2066,28 @@ def created_bot_webhook(bot_id):
         return jsonify({"ok": False}), 403
 
     update = request.get_json(silent=True) or {}
+    update_id = update.get("update_id")
+    if update_id is not None:
+        existing_update = BotProcessedUpdate.query.filter_by(bot_id=bot.id, update_id=int(update_id)).first()
+        if existing_update and existing_update.status == "completed":
+            return jsonify({"ok": True, "duplicate": True})
+        if existing_update and existing_update.status == "processing":
+            created_at = existing_update.created_at
+            if created_at and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if created_at and (utcnow() - created_at).total_seconds() < 300:
+                return jsonify({"ok": True, "duplicate": True})
+        if existing_update:
+            existing_update.status = "processing"
+            existing_update.created_at = utcnow()
+            existing_update.processed_at = None
+            g.bot_update_record_id = existing_update.id
+        else:
+            existing_update = BotProcessedUpdate(bot_id=bot.id, update_id=int(update_id), status="processing")
+            db.session.add(existing_update)
+            db.session.flush()
+            g.bot_update_record_id = existing_update.id
+        db.session.commit()
     try:
         callback = update.get("callback_query")
         message = update.get("message")
