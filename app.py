@@ -2623,6 +2623,9 @@ def created_bot_webhook(bot_id):
                     return jsonify({"ok": True})
                 if admin_state.get("type") == "whatsapp_channel_add":
                     link = text_value.strip()
+                    if ai_request_is_restricted(link):
+                        created_bot_send(bot, chat_id, "That channel link cannot be added.")
+                        return jsonify({"ok": True})
                     if not (link.startswith("https://whatsapp.com/channel/") or link.startswith("https://chat.whatsapp.com/")):
                         created_bot_send(bot, chat_id, "Send a valid WhatsApp channel or invite link.")
                         return jsonify({"ok": True})
