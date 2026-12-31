@@ -946,6 +946,17 @@ def create_community_message(user):
 # AI PROJECT WORKSPACE
 # --------------------------------------------------
 
+def infer_project_type(prompt):
+    text_value = prompt.lower()
+    if "mini app" in text_value or "mini-app" in text_value or "telegram web app" in text_value:
+        return "mini_app"
+    if "website" in text_value or "web site" in text_value or "landing page" in text_value:
+        return "website"
+    if "telegram bot" in text_value or text_value.startswith("create a bot") or "bot that" in text_value:
+        return "telegram_bot"
+    return "undetermined"
+
+
 def ai_request_is_restricted(prompt):
     text_value = prompt.lower()
     restricted_terms = (
@@ -1001,7 +1012,7 @@ def groq_project_reply(project, prompt):
     return choices[0]["message"]["content"], None
 
 
-def create_or_queue_ai_job(user, project, prompt):
+def create_or_queue_ai_job(user, project, prompt, job_type="conversation", public_base_url=None):
     job = AIJob(
         user_id=user.id,
         project_id=project.id,
@@ -1009,6 +1020,8 @@ def create_or_queue_ai_job(user, project, prompt):
         status="queued",
         attempts=0,
         next_retry_at=utcnow(),
+        job_type=job_type,
+        public_base_url=public_base_url,
     )
     db.session.add(job)
     db.session.commit()
@@ -1044,7 +1057,7 @@ def create_ai_project(user):
         return jsonify({"ok": False, "error": "Describe your new project in up to 12000 characters."}), 400
     if ai_request_is_restricted(prompt):
         return jsonify({"ok": False, "error": "BOT WORLD AI cannot create that type of project. Describe an ordinary bot, Mini App, or website instead."}), 400
-    project = AIProject(user_id=user.id, name=prompt[:90], project_type="undetermined", status="planning")
+    project = AIProject(user_id=user.id, name=prompt[:90], project_type=infer_project_type(prompt), status="planning")
     db.session.add(project)
     db.session.flush()
     db.session.add(AIProjectMessage(project_id=project.id, role="user", content=prompt))
