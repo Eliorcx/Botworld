@@ -63,10 +63,14 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
   <button onclick="showPage('mybots')">🤖 My Bots</button>
   <button onclick="showPage('create')">➕ Create Bot</button>
   <button onclick="showPage('startbot')">🔎 Start Bot</button>
+  <button onclick="showPage('premium')">⭐ Premium</button>
+  <button onclick="showPage('statistics')">📊 Statistics</button>
   <button onclick="showPage('support')">💬 Support</button>
   <button onclick="showPage('promotion')">📢 Promotion</button>
-  <button onclick="showPage('manual')">📖 Manual</button>
-  <button onclick="showPage('account')">👤 Account</button>
+  <button onclick="showPage('search')">🔎 Search</button>
+  <button onclick="showPage('chats')">🌐 Chats</button>
+  <button onclick="showPage('ai')">✨ AI</button>
+  <button onclick="showPage('history')">🕘 History</button>
 </nav>
 
 <!-- DASHBOARD -->
@@ -147,6 +151,64 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
   </div>
 </section>
 
+<!-- PREMIUM -->
+<section class="page" id="premium">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Premium</h1><p class="muted">Premium features and membership status.</p></div>
+  <div class="card" id="premiumInfo">Loading Premium details…</div>
+  <button class="primary" onclick="openLink('https://t.me/Elior_plus')">💎 Get Premium Now</button>
+</section>
+
+<!-- STATISTICS -->
+<section class="page" id="statistics">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>BOT WORLD Statistics</h1><p class="muted">Platform-wide statistics.</p></div>
+  <div class="grid" id="platformStats">Loading statistics…</div>
+  <p class="muted">Created By BOT WORLD</p>
+</section>
+
+<!-- SEARCH -->
+<section class="page" id="search">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Search Bots</h1><p class="muted">Search for a bot created through BOT WORLD.</p></div>
+  <div class="card">
+    <label>Bot username</label>
+    <input id="searchBot" placeholder="@botusername">
+    <button class="primary" onclick="searchBot()">Search Bot</button>
+    <div id="searchResult"></div>
+  </div>
+</section>
+
+<!-- CHATS -->
+<section class="page" id="chats">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>BOT WORLD Community</h1><p class="muted">Shared community chat.</p></div>
+  <div class="card"><div id="communityMessages" class="muted">Community chat is being prepared.</div></div>
+  <div class="card">
+    <textarea id="communityInput" placeholder="Write a community message…"></textarea>
+    <button class="primary" onclick="sendCommunityMessage()">Send Message</button>
+  </div>
+</section>
+
+<!-- AI -->
+<section class="page" id="ai">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>AI Project Builder</h1><p class="muted">Start a new Telegram bot, Mini App or website project. Continue existing projects from History.</p></div>
+  <div class="card">
+    <label>What should I build?</label>
+    <textarea id="aiPrompt" placeholder="Describe your new bot, Mini App or website…"></textarea>
+    <button class="primary" onclick="startAIProject()">Start New Project</button>
+    <div id="aiResult" class="message hidden"></div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section class="page" id="history">
+  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
+  <div class="hero"><h1>Project History</h1><p class="muted">Your previous AI projects will appear here.</p></div>
+  <div class="card" id="projectHistory">Loading project history…</div>
+</section>
+
 <!-- SUPPORT -->
 <section class="page" id="support">
   <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
@@ -225,6 +287,10 @@ function showPage(page) {
   if (page === "mybots") loadBots();
   if (page === "account") loadAccount();
   if (page === "support") loadSupport();
+  if (page === "premium") loadPremium();
+  if (page === "statistics") loadPlatformStats();
+  if (page === "chats") loadCommunityMessages();
+  if (page === "history") loadProjectHistory();
 }
 
 async function api(path, options = {}) {
