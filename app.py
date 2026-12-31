@@ -1317,6 +1317,12 @@ def continue_ai_project(user, project_id):
         return jsonify({"ok": False, "error": "Enter a message of up to 12000 characters."}), 400
     if ai_request_is_restricted(prompt):
         return jsonify({"ok": False, "error": "BOT WORLD AI cannot help build that type of project."}), 400
+    previous_assistant = AIProjectMessage.query.filter_by(project_id=project.id, role="assistant").order_by(AIProjectMessage.created_at.desc()).first()
+    explicit_name = re.match(r"^(?:project\s+name|name)\s*[:=-]\s*(.+)$", prompt, re.IGNORECASE)
+    if explicit_name:
+        project.name = explicit_name.group(1).strip()[:180]
+    elif previous_assistant and "name" in previous_assistant.content.lower() and len(prompt) <= 100:
+        project.name = prompt[:180]
     db.session.add(AIProjectMessage(project_id=project.id, role="user", content=prompt))
     project.updated_at = utcnow()
     db.session.commit()
