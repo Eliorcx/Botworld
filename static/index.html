@@ -712,6 +712,12 @@ async function loadCommunityMessages() {
       card.className = "message";
       const author = document.createElement("strong");
       author.textContent = item.user + " ";
+      if (item.reply_to) {
+        const quoted = document.createElement("small");
+        quoted.className = "muted";
+        quoted.textContent = "↪ " + item.reply_to;
+        card.append(quoted);
+      }
       const body = document.createElement("div");
       body.textContent = item.message;
       if (item.message_type === "sticker") body.style.fontSize = "2rem";
