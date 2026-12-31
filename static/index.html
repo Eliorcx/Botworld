@@ -291,6 +291,10 @@ function showPage(page) {
   if (page === "statistics") loadPlatformStats();
   if (page === "chats") loadCommunityMessages();
   if (page === "history") loadProjectHistory();
+  if (page === "premium") loadPremium();
+  if (page === "statistics") loadPlatformStats();
+  if (page === "chats") loadCommunityMessages();
+  if (page === "history") loadProjectHistory();
 }
 
 async function api(path, options = {}) {
@@ -389,6 +393,11 @@ async function loadBots() {
       const controls = document.createElement("div");
       controls.className = "row";
 
+      const details = document.createElement("button");
+      details.className = "secondary";
+      details.textContent = "Details";
+      details.onclick = () => showBotDetails(bot.id);
+
       const toggle = document.createElement("button");
       toggle.className = "secondary";
       toggle.textContent = bot.active ? "Turn Off" : "Turn On";
@@ -399,7 +408,7 @@ async function loadBots() {
       remove.textContent = "Delete";
       remove.onclick = () => deleteBot(bot.id);
 
-      controls.append(toggle, remove);
+      controls.append(details, toggle, remove);
       item.append(title, status, controls);
       list.append(item);
     });
@@ -556,6 +565,234 @@ async function sendSupport() {
   } catch (error) {
     toast(error.message);
   }
+}
+
+
+let communityReplyId = null;
+let activeProjectId = null;
+let premiumCountdownTimer = null;
+
+async function showBotDetails(id) {
+  const list = document.getElementById("botList");
+  let panel = document.getElementById("botDetails");
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "botDetails";
+    panel.className = "card";
+    list.append(panel);
+  }
+  panel.textContent = "Loading bot details…";
+  try {
+    const data = await api("/api/bots/" + id);
+    const bot = data.bot;
+    panel.innerHTML = '<h3>' + safe(bot.name) + ' (@' + safe(bot.username) + ')</h3>' +
+      '<p class="muted">Created: ' + (bot.created_at ? new Date(bot.created_at).toLocaleString() : "—") + '</p>' +
+      '<p class="muted">Total Users: ' + Number(bot.total_users || 0) + '</p>' +
+      '<p class="muted">Status: ' + (bot.active ? "Active" : "Stopped") + '</p>' +
+      '<p>API Token: <span id="maskedToken">••••••••••••••••</span></p>' +
+      '<div class="row"><button class="secondary" id="revealToken">👁 Reveal Token</button>' +
+      '<button class="secondary" id="copyToken" disabled>Copy Token</button></div>';
+    let revealedToken = "";
+    let revealed = false;
+    const revealButton = document.getElementById("revealToken");
+    const copyButton = document.getElementById("copyToken");
+    revealButton.onclick = async function() {
+      if (revealed) {
+        revealed = false;
+        revealedToken = "";
+        document.getElementById("maskedToken").textContent = "••••••••••••••••";
+        copyButton.disabled = true;
+        revealButton.textContent = "👁 Reveal Token";
+        return;
+      }
+      try {
+        const tokenData = await api("/api/bots/" + id + "/token", {method:"POST"});
+        revealedToken = tokenData.token;
+        revealed = true;
+        document.getElementById("maskedToken").textContent = revealedToken;
+        copyButton.disabled = false;
+        revealButton.textContent = "Hide Token";
+      } catch (error) { toast(error.message); }
+    };
+    copyButton.onclick = async function() {
+      if (!revealedToken) return;
+      try { await navigator.clipboard.writeText(revealedToken); toast("Token copied."); }
+      catch (_) { toast("Copy is not available in this browser."); }
+    };
+  } catch (error) { panel.textContent = error.message; }
+}
+
+async function loadPremium() {
+  const box = document.getElementById("premiumInfo");
+  try {
+    const data = await api("/api/premium");
+    const expiry = data.expires_at ? new Date(data.expires_at) : null;
+    box.innerHTML = '<h3>' + (data.active ? "Premium Active" : "Free Plan") + '</h3>' +
+      '<p class="muted">' + (expiry ? "Expires: " + expiry.toLocaleString() : "No active Premium expiry.") + '</p>' +
+      '<div id="premiumCountdown" class="message"></div><h3>Premium Features</h3><ul>' +
+      data.features.map(item => '<li>' + safe(item) + '</li>').join("") + '</ul>';
+    if (premiumCountdownTimer) clearInterval(premiumCountdownTimer);
+    const update = function() {
+      const target = document.getElementById("premiumCountdown");
+      if (!target) return;
+      if (!data.active || !expiry) { target.textContent = "Premium is not active."; return; }
+      const ms = expiry.getTime() - Date.now();
+      if (ms <= 0) { target.textContent = "Premium has expired. Your account is on the Free plan."; return; }
+      const days = Math.floor(ms / 86400000);
+      const hours = Math.floor((ms % 86400000) / 3600000);
+      const minutes = Math.floor((ms % 3600000) / 60000);
+      const seconds = Math.floor((ms % 60000) / 1000);
+      target.textContent = "Time remaining: " + days + "d " + hours + "h " + minutes + "m " + seconds + "s";
+    };
+    update();
+    premiumCountdownTimer = setInterval(update, 1000);
+  } catch (error) { box.textContent = error.message; }
+}
+
+async function loadPlatformStats() {
+  const box = document.getElementById("platformStats");
+  try {
+    const data = await api("/api/stats");
+    box.innerHTML =
+      '<div class="stat"><small>Total Users</small><strong>' + data.total_users + '</strong></div>' +
+      '<div class="stat"><small>Total Bots</small><strong>' + data.total_bots + '</strong></div>' +
+      '<div class="stat"><small>Active Bots</small><strong>' + data.active_bots + '</strong></div>' +
+      '<div class="stat"><small>Deleted Bots</small><strong>' + data.deleted_bots + '</strong></div>' +
+      '<div class="stat"><small>Premium Users</small><strong>' + data.premium_users + '</strong></div>';
+  } catch (error) { box.textContent = error.message; }
+}
+
+async function loadCommunityMessages() {
+  const box = document.getElementById("communityMessages");
+  try {
+    const data = await api("/api/community/messages");
+    box.innerHTML = "";
+    if (!data.messages.length) { box.textContent = "No community messages yet."; return; }
+    data.messages.forEach(function(item) {
+      const card = document.createElement("div");
+      card.className = "message";
+      const author = document.createElement("strong");
+      author.textContent = item.user + " ";
+      const body = document.createElement("div");
+      body.textContent = item.message;
+      const time = document.createElement("small");
+      time.className = "muted";
+      time.textContent = new Date(item.created_at).toLocaleString();
+      const reply = document.createElement("button");
+      reply.className = "secondary";
+      reply.textContent = "Reply";
+      reply.onclick = function() {
+        communityReplyId = item.id;
+        document.getElementById("communityInput").placeholder = "Replying to " + item.user;
+        toast("Reply target selected.");
+      };
+      card.append(author, body, time, reply);
+      box.append(card);
+    });
+  } catch (error) { box.textContent = error.message; }
+}
+
+async function sendCommunityMessage() {
+  const input = document.getElementById("communityInput");
+  const message = input.value.trim();
+  if (!message) return;
+  try {
+    await api("/api/community/messages", {
+      method:"POST",
+      body:JSON.stringify({message:message, reply_to_id:communityReplyId})
+    });
+    input.value = "";
+    communityReplyId = null;
+    input.placeholder = "Write a community message…";
+    await loadCommunityMessages();
+  } catch (error) { toast(error.message); }
+}
+
+async function startAIProject() {
+  const input = document.getElementById("aiPrompt");
+  const result = document.getElementById("aiResult");
+  const prompt = input.value.trim();
+  if (!prompt) { toast("Describe your new project first."); return; }
+  result.classList.remove("hidden");
+  result.textContent = "Creating a new project…";
+  try {
+    const data = await api("/api/ai/projects", {
+      method:"POST",
+      body:JSON.stringify({prompt:prompt})
+    });
+    input.value = "";
+    result.textContent = data.queued ? data.message : data.reply;
+    loadProjectHistory();
+  } catch (error) { result.textContent = error.message; }
+}
+
+async function loadProjectHistory() {
+  const box = document.getElementById("projectHistory");
+  try {
+    const data = await api("/api/ai/projects");
+    box.innerHTML = "";
+    if (!data.projects.length) { box.textContent = "No AI projects yet. Start a new project in the AI section."; return; }
+    data.projects.forEach(function(project) {
+      const item = document.createElement("div");
+      item.className = "bot";
+      const title = document.createElement("strong");
+      title.textContent = project.name;
+      const status = document.createElement("div");
+      status.className = "muted";
+      status.textContent = project.project_type + " · " + project.status;
+      const open = document.createElement("button");
+      open.className = "secondary";
+      open.textContent = "Open / Continue";
+      open.onclick = function() { openAIProject(project.id); };
+      item.append(title, status, open);
+      box.append(item);
+    });
+  } catch (error) { box.textContent = error.message; }
+}
+
+async function openAIProject(id) {
+  activeProjectId = id;
+  const box = document.getElementById("projectHistory");
+  box.textContent = "Loading project…";
+  try {
+    const data = await api("/api/ai/projects/" + id);
+    box.innerHTML = "";
+    const heading = document.createElement("h3");
+    heading.textContent = data.project.name;
+    box.append(heading);
+    data.messages.forEach(function(item) {
+      const message = document.createElement("div");
+      message.className = "message";
+      message.textContent = (item.role === "assistant" ? "BOT WORLD AI: " : "You: ") + item.content;
+      box.append(message);
+    });
+    const input = document.createElement("textarea");
+    input.id = "continueProjectPrompt";
+    input.placeholder = "Continue this project…";
+    const send = document.createElement("button");
+    send.className = "primary";
+    send.textContent = "Continue Project";
+    send.onclick = async function() {
+      const prompt = input.value.trim();
+      if (!prompt) return;
+      send.disabled = true;
+      try {
+        const response = await api("/api/ai/projects/" + id + "/messages", {
+          method:"POST",
+          body:JSON.stringify({prompt:prompt})
+        });
+        input.value = "";
+        toast(response.queued ? response.message : "Project updated.");
+        await openAIProject(id);
+      } catch (error) { toast(error.message); }
+      finally { send.disabled = false; }
+    };
+    const back = document.createElement("button");
+    back.className = "secondary";
+    back.textContent = "← All Projects";
+    back.onclick = loadProjectHistory;
+    box.append(input, send, back);
+  } catch (error) { box.textContent = error.message; }
 }
 
 function copyId() {
