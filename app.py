@@ -1714,7 +1714,7 @@ def send_support_message(user):
 
     db.session.add(support_message)
     db.session.commit()
-    if OWNER_ID:
+    if int(OWNER_ID or 0) > 0:
         try:
             telegram_request(
                 "sendMessage",
