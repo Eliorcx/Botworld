@@ -5,7 +5,7 @@ services:
     region: oregon
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: python static/bot.py & gunicorn app:app --workers 1 --threads 4 --timeout 120
+    startCommand: python static/bot.py & python worker.py & gunicorn app:app --workers 1 --threads 4 --timeout 120
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
