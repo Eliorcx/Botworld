@@ -1579,7 +1579,8 @@ def created_bot_webhook(bot_id):
                 if len(start_parts) == 2:
                     try:
                         referrer_id = int(start_parts[1])
-                        if referrer_id != int(actor["id"]):
+                        existing_member = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
+                        if referrer_id != int(actor["id"]) and not existing_member:
                             referral_key = f"bot_referral_pending:{bot.id}:{actor['id']}"
                             referral_row = AppSetting.query.filter_by(key=referral_key).first()
                             if not referral_row:
