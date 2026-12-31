@@ -1267,8 +1267,9 @@ def created_bot_webhook(bot_id):
                     person.username = actor.get("username")
                     person.first_name = actor.get("first_name")
                     person.verified = True
+                    attach_pending_referral(bot, person)
                     db.session.commit()
-                    if current_settings.get("device_verification") and not person.device_verified:
+                    if (current_settings.get("device_verification") or person.referred_by) and not person.device_verified:
                         device_url = f"{MINI_APP_URL.rstrip('/')}/device/{bot.id}" if MINI_APP_URL else ""
                         if device_url:
                             created_bot_send(bot, chat_id, "Membership verified. Complete device verification to continue.", {"inline_keyboard": [[{"text": "🔐 Verify This Device", "web_app": {"url": device_url}}]]})
