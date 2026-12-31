@@ -1,0 +1,101 @@
+import logging
+import time
+from datetime import timedelta
+
+import requests
+
+from app import (
+    app,
+    db,
+    AIJob,
+    AIProject,
+    AIProjectMessage,
+    groq_project_reply,
+    utcnow,
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("botworld.ai_worker")
+
+
+def process_ai_queue(batch_size=5):
+    processed = 0
+    with app.app_context():
+        jobs = AIJob.query.filter(
+            AIJob.status == "queued",
+            AIJob.next_retry_at <= utcnow(),
+        ).order_by(AIJob.created_at.asc()).limit(batch_size).all()
+
+        for job in jobs:
+            job.status = "processing"
+            job.attempts = int(job.attempts or 0) + 1
+            db.session.commit()
+
+            project = db.session.get(AIProject, job.project_id)
+            if not project:
+                job.status = "failed"
+                job.last_error_code = "project_missing"
+                db.session.commit()
+                continue
+
+            try:
+                answer, error_code = groq_project_reply(project, job.prompt)
+            except requests.RequestException:
+                answer, error_code = None, "temporary_failure"
+            except Exception:
+                answer, error_code = None, "temporary_failure"
+
+            if answer:
+                placeholder = AIProjectMessage.query.filter(
+                    AIProjectMessage.project_id == project.id,
+                    AIProjectMessage.role == "assistant",
+                    AIProjectMessage.content.like("Your request has been saved.%"),
+                ).order_by(AIProjectMessage.created_at.asc()).first()
+                if placeholder:
+                    placeholder.content = answer
+                else:
+                    db.session.add(AIProjectMessage(
+                        project_id=project.id,
+                        role="assistant",
+                        content=answer,
+                    ))
+                job.status = "completed"
+                job.last_error_code = None
+                project.updated_at = utcnow()
+                db.session.commit()
+            else:
+                job.last_error_code = error_code or "temporary_failure"
+                if job.attempts >= 30:
+                    job.status = "failed"
+                    placeholder = AIProjectMessage.query.filter(
+                        AIProjectMessage.project_id == project.id,
+                        AIProjectMessage.role == "assistant",
+                        AIProjectMessage.content.like("Your request has been saved.%"),
+                    ).order_by(AIProjectMessage.created_at.asc()).first()
+                    if placeholder:
+                        placeholder.content = (
+                            "I couldn't resume this request after several attempts. "
+                            "Your project and original messages are still saved in History."
+                        )
+                else:
+                    delay = min(60 * (2 ** min(job.attempts, 8)), 21600)
+                    job.status = "queued"
+                    job.next_retry_at = utcnow() + timedelta(seconds=delay)
+                db.session.commit()
+            processed += 1
+        db.session.remove()
+    return processed
+
+
+def main():
+    logger.info("BOT WORLD AI queue worker started.")
+    while True:
+        try:
+            process_ai_queue()
+        except Exception:
+            logger.exception("AI queue cycle failed.")
+        time.sleep(10)
+
+
+if __name__ == "__main__":
+    main()
