@@ -187,6 +187,13 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
     <textarea id="aiPrompt" placeholder="Describe your new bot, Mini App or website…"></textarea>
     <button class="primary" onclick="startAIProject()">Start New Project</button>
     <div id="aiResult" class="message hidden"></div>
+    <div id="aiConversation"></div>
+    <label>Continue this new project</label>
+    <textarea id="aiFollowup" placeholder="Add more details to this new project…"></textarea>
+    <div class="row">
+      <button class="secondary" onclick="continueCurrentAIProject()">Continue</button>
+      <button class="primary" onclick="buildAIWebsite()">Build &amp; Publish Website</button>
+    </div>
   </div>
 </section>
 
@@ -707,7 +714,63 @@ async function startAIProject() {
       body:JSON.stringify({prompt:prompt})
     });
     input.value = "";
+    activeProjectId = data.project_id;
     result.textContent = data.queued ? data.message : data.reply;
+    await loadCurrentAIProject();
+    loadProjectHistory();
+  } catch (error) { result.textContent = error.message; }
+}
+
+async function loadCurrentAIProject() {
+  const box = document.getElementById("aiConversation");
+  if (!activeProjectId) { box.textContent = "Start a new project here. Use History to reopen older projects."; return; }
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId);
+    box.innerHTML = "";
+    data.messages.forEach(function(item) {
+      const message = document.createElement("div");
+      message.className = "message";
+      message.textContent = (item.role === "assistant" ? "BOT WORLD AI: " : "You: ") + item.content;
+      box.append(message);
+    });
+  } catch (error) { box.textContent = error.message; }
+}
+
+async function continueCurrentAIProject() {
+  const input = document.getElementById("aiFollowup");
+  const prompt = input.value.trim();
+  const result = document.getElementById("aiResult");
+  if (!activeProjectId) { toast("Start a new project first. Use History for older projects."); return; }
+  if (!prompt) return;
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId + "/messages", {
+      method:"POST",
+      body:JSON.stringify({prompt:prompt})
+    });
+    input.value = "";
+    result.classList.remove("hidden");
+    result.textContent = data.queued ? data.message : data.reply;
+    await loadCurrentAIProject();
+    loadProjectHistory();
+  } catch (error) { toast(error.message); }
+}
+
+async function buildAIWebsite() {
+  const result = document.getElementById("aiResult");
+  if (!activeProjectId) { toast("Start a new website or Mini App project first."); return; }
+  result.classList.remove("hidden");
+  result.textContent = "Building and publishing your website…";
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId + "/build", {
+      method:"POST",
+      body:JSON.stringify({})
+    });
+    if (data.queued) {
+      result.textContent = data.message;
+    } else {
+      result.innerHTML = "Published: <a target='_blank' rel='noopener' href='" + safe(data.url) + "'>" + safe(data.url) + "</a>";
+    }
+    await loadCurrentAIProject();
     loadProjectHistory();
   } catch (error) { result.textContent = error.message; }
 }
