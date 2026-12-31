@@ -953,8 +953,9 @@ def groq_project_reply(project, prompt):
         )
     }]
     for item in history:
+        if item.role == "assistant" and item.content.startswith("Your request has been saved."):
+            continue
         messages.append({"role": item.role, "content": item.content})
-    messages.append({"role": "user", "content": prompt})
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
