@@ -1,0 +1,37 @@
+name: BOT WORLD quality checks
+
+on:
+  push:
+    branches:
+      - rebuild/platform-foundation
+  pull_request:
+    branches:
+      - rebuild/platform-foundation
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile Python files
+        run: python -m compileall -q app.py static/bot.py
+      - name: Check Mini App JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("static/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>([\\s\\S]*?)</script>", html)
+          if not scripts:
+              raise SystemExit("No inline application script found")
+          Path("/tmp/botworld-miniapp.js").write_text("\\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/botworld-miniapp.js
