@@ -21,6 +21,12 @@ class ProjectPolicyTests(unittest.TestCase):
         self.assertTrue(botworld.ai_request_is_restricted("Create a bot creator platform"))
         self.assertFalse(botworld.ai_request_is_restricted("Create a study planner website"))
 
+    def test_public_channel_username_normalization(self):
+        self.assertEqual(botworld.telegram_channel_chat_id("https://t.me/example_channel"), "@example_channel")
+        self.assertEqual(botworld.telegram_channel_chat_id("@example_channel"), "@example_channel")
+        with self.assertRaises(ValueError):
+            botworld.telegram_channel_chat_id("https://t.me/+invitecode")
+
     def test_ai_chat_rejects_bot_tokens(self):
         self.assertTrue(botworld.contains_telegram_bot_token("123456789:abcdefghijklmnopqrstuvwxyz1234567890"))
 
