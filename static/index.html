@@ -897,6 +897,7 @@ async function connectAIBot() {
     });
     input.value = "";
     result.textContent = data.message + " Connected: @" + data.bot.username;
+    await loadCurrentAIProject();
   } catch (error) {
     result.textContent = error.message;
   }
