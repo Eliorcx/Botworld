@@ -139,18 +139,6 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
   </div>
 </section>
 
-<!-- START BOT -->
-<section class="page" id="startbot">
-  <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
-  <div class="hero"><h1>Start Bot</h1><p class="muted">Search for a bot created through Botworld.</p></div>
-  <div class="card">
-    <label>Bot username</label>
-    <input id="searchBot" placeholder="@botusername">
-    <button class="primary" onclick="searchBot()">Search Bot</button>
-    <div id="searchResult"></div>
-  </div>
-</section>
-
 <!-- PREMIUM -->
 <section class="page" id="premium">
   <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
@@ -225,11 +213,8 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
 <!-- PROMOTION -->
 <section class="page" id="promotion">
   <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
-  <div class="hero"><h1>Promotion</h1><p class="muted">Help more people discover Botworld.</p></div>
-  <div class="card">
-    <p class="muted">Share Botworld with your friends and invite them to create their own Telegram bots.</p>
-    <button class="primary" onclick="shareBotworld()">Share Botworld</button>
-  </div>
+  <div class="hero"><h1>Promotion</h1><p class="muted">BOT WORLD promotion tools.</p></div>
+  <div class="card"><h3>Coming Soon!</h3><p class="muted">Promotion features are being prepared.</p></div>
 </section>
 
 <!-- MANUAL -->
@@ -507,6 +492,7 @@ async function searchBot() {
         <strong>${safe(data.bot.name)}</strong><br>
         @${safe(data.bot.username)}<br>
         Created by: ${safe(data.bot.created_by)}<br>
+        Total Users: ${Number(data.bot.total_users || 0)}<br>
         Status: ${data.bot.active ? "Active" : "Off"}<br>
         Created: ${new Date(data.bot.created_at).toLocaleString()}
       </div>
