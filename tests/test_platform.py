@@ -24,6 +24,13 @@ class ProjectPolicyTests(unittest.TestCase):
     def test_ai_chat_rejects_bot_tokens(self):
         self.assertTrue(botworld.contains_telegram_bot_token("123456789:abcdefghijklmnopqrstuvwxyz1234567890"))
 
+    def test_generated_website_validation(self):
+        valid = {"html": "<html><body><h1>Ready</h1></body></html>", "css": "h1{font-size:2rem}", "js": "console.log('ready');"}
+        self.assertIsNone(botworld.validate_generated_website(valid))
+        if __import__("shutil").which("node"):
+            invalid = {"html": "<html><body><h1>Ready</h1></body></html>", "css": "", "js": "function broken("}
+            self.assertEqual(botworld.validate_generated_website(invalid), "invalid_generated_javascript")
+
     def test_token_encryption_round_trip(self):
         token = "123456789:TEST_TOKEN_SHOULD_NOT_BE_LOGGED"
         encrypted = botworld.encrypt_token(token)
