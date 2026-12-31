@@ -1071,11 +1071,11 @@ def create_ai_project(user):
         create_or_queue_ai_job(user, project, prompt)
         project.status = "queued"
         db.session.commit()
-        return jsonify({"ok": True, "queued": True, "project_id": project.id, "message": "Your project request is saved and queued. It will resume when AI capacity is available."}), 202
+        return jsonify({"ok": True, "queued": True, "project_id": project.id, "project_type": project.project_type, "message": "Your project request is saved and queued. It will resume when AI capacity is available."}), 202
     db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=answer))
     project.status = "planning"
     db.session.commit()
-    return jsonify({"ok": True, "queued": False, "project_id": project.id, "reply": answer})
+    return jsonify({"ok": True, "queued": False, "project_id": project.id, "project_type": project.project_type, "reply": answer})
 
 
 @app.post("/api/ai/projects/<int:project_id>/connect-bot")
