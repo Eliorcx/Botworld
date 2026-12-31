@@ -1293,6 +1293,24 @@ def continue_ai_project(user, project_id):
     return jsonify({"ok": True, "queued": False, "reply": answer})
 
 
+def groq_transcribe_audio(attachment):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None, "missing_key"
+    response = requests.post(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        files={"file": (attachment.file_name, attachment.data, attachment.mime_type)},
+        data={"model": os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo")},
+        timeout=90,
+    )
+    if response.status_code == 429:
+        return None, "rate_limited"
+    response.raise_for_status()
+    transcript = str(response.json().get("text", "")).strip()
+    return (transcript, None) if transcript else (None, "empty_transcript")
+
+
 def groq_generate_website(project, prompt):
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
