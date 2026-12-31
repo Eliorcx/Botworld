@@ -983,6 +983,25 @@ async function openAIProject(id) {
       message.textContent = (item.role === "assistant" ? "BOT WORLD AI: " : "You: ") + item.content;
       box.append(message);
     });
+    const artifactData = await api("/api/ai/projects/" + id + "/artifacts");
+    if (artifactData.artifacts.length) {
+      const filesHeading = document.createElement("h3");
+      filesHeading.textContent = "Generated Files and Versions";
+      box.append(filesHeading);
+      artifactData.artifacts.forEach(function(file) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = file.file_name + " · " + new Date(file.created_at).toLocaleString();
+        const pre = document.createElement("pre");
+        pre.style.whiteSpace = "pre-wrap";
+        pre.style.overflowX = "auto";
+        const codeElement = document.createElement("code");
+        codeElement.textContent = file.content;
+        pre.append(codeElement);
+        details.append(summary, pre);
+        box.append(details);
+      });
+    }
     const input = document.createElement("textarea");
     input.id = "continueProjectPrompt";
     input.placeholder = "Continue this project…";
