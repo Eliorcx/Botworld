@@ -14,7 +14,7 @@ from telegram.ext import (
 from app import (
     app, db, User, CreatedBot, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
-    encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook
+    encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook, enforce_user_plan
 )
 
 logging.basicConfig(
@@ -65,6 +65,7 @@ def get_or_create_user(telegram_user):
         user.username = telegram_user.username
         user.first_name = telegram_user.first_name or "User"
     db.session.commit()
+    enforce_user_plan(user)
     return user
 
 
