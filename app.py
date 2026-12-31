@@ -1165,7 +1165,7 @@ def created_bot_webhook(bot_id):
                 return jsonify({"ok": True})
             config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
             current_settings = config.settings if config and isinstance(config.settings, dict) else {}
-            is_owner = int(actor["id"]) == int(bot.owner.telegram_id)
+            is_owner = is_created_bot_admin(bot, actor["id"])
             if current_settings.get("paused") and not is_owner and not text_value.startswith("/start"):
                 created_bot_send(bot, chat_id, "This bot is currently stopped by its owner.")
                 return jsonify({"ok": True})
