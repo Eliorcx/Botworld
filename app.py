@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import hmac
 import hashlib
 import secrets
@@ -1001,15 +1002,28 @@ def groq_project_reply(project, prompt):
             "user to continue it from History. Be honest about what is implemented versus planned."
         )
     }]
+    has_image = False
     for item in history:
         if item.role == "assistant" and item.content.startswith("Your request has been saved."):
             continue
-        messages.append({"role": item.role, "content": item.content})
+        attachment = db.session.get(AIProjectAttachment, item.attachment_id) if item.attachment_id else None
+        if attachment and attachment.mime_type.startswith("image/"):
+            has_image = True
+            image_data = base64.b64encode(attachment.data).decode("ascii")
+            messages.append({
+                "role": item.role,
+                "content": [
+                    {"type": "text", "text": item.content},
+                    {"type": "image_url", "image_url": {"url": f"data:{attachment.mime_type};base64,{image_data}"}},
+                ],
+            })
+        else:
+            messages.append({"role": item.role, "content": item.content})
     response = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
-            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "model": os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct") if has_image else os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             "messages": messages,
             "temperature": 0.3,
         },
@@ -1025,7 +1039,7 @@ def groq_project_reply(project, prompt):
     return choices[0]["message"]["content"], None
 
 
-def create_or_queue_ai_job(user, project, prompt, job_type="conversation", public_base_url=None):
+def create_or_queue_ai_job(user, project, prompt, job_type="conversation", public_base_url=None, attachment_id=None):
     job = AIJob(
         user_id=user.id,
         project_id=project.id,
@@ -1035,6 +1049,7 @@ def create_or_queue_ai_job(user, project, prompt, job_type="conversation", publi
         next_retry_at=utcnow(),
         job_type=job_type,
         public_base_url=public_base_url,
+        attachment_id=attachment_id,
     )
     db.session.add(job)
     db.session.commit()
@@ -1141,6 +1156,96 @@ def connect_ai_project_bot(user, project_id):
         "runtime_active": runtime_active,
         "message": "Telegram bot connected and started." if runtime_active else "Token validated and stored securely. Configure WEBHOOK_BASE_URL to activate the bot runtime.",
     })
+
+
+@app.post("/api/ai/projects/<int:project_id>/attachments")
+@require_user
+def upload_ai_project_image(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    uploaded = request.files.get("file")
+    if not uploaded:
+        return jsonify({"ok": False, "error": "Choose an image first."}), 400
+    mime_type = (uploaded.mimetype or "").lower()
+    if mime_type not in ("image/jpeg", "image/png", "image/webp"):
+        return jsonify({"ok": False, "error": "Use a JPG, PNG or WebP image."}), 400
+    content = uploaded.read(5 * 1024 * 1024 + 1)
+    if not content or len(content) > 5 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "Image size must be 5 MB or less."}), 413
+    attachment = AIProjectAttachment(
+        project_id=project.id,
+        user_id=user.id,
+        file_name=(uploaded.filename or "project-image")[:255],
+        mime_type=mime_type,
+        data=content,
+    )
+    db.session.add(attachment)
+    db.session.flush()
+    db.session.add(AIProjectMessage(
+        project_id=project.id,
+        role="user",
+        content="Please inspect this image and use it as a reference for my project.",
+        attachment_id=attachment.id,
+    ))
+    project.updated_at = utcnow()
+    db.session.commit()
+    try:
+        answer, error_code = groq_project_reply(project, "Please inspect the attached image and explain how it should be used in this project.")
+    except requests.RequestException:
+        answer, error_code = None, "temporary_failure"
+    if error_code:
+        create_or_queue_ai_job(user, project, "Please inspect the attached image and use it in this project.")
+        project.status = "queued"
+        db.session.commit()
+        return jsonify({"ok": True, "queued": True, "message": "Image saved to this project. AI review is queued."}), 202
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=answer))
+    db.session.commit()
+    return jsonify({"ok": True, "queued": False, "reply": answer})
+
+
+@app.post("/api/ai/projects/<int:project_id>/voice")
+@require_user
+def upload_ai_voice_note(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    uploaded = request.files.get("file")
+    if not uploaded:
+        return jsonify({"ok": False, "error": "Record or choose a voice note first."}), 400
+    mime_type = (uploaded.mimetype or "").lower()
+    allowed = ("audio/ogg", "audio/webm", "audio/mpeg", "audio/wav", "audio/mp4", "audio/x-wav")
+    if mime_type not in allowed:
+        return jsonify({"ok": False, "error": "Use an OGG, WebM, MP3, WAV or M4A voice note."}), 400
+    content = uploaded.read(10 * 1024 * 1024 + 1)
+    if not content or len(content) > 10 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "Voice note size must be 10 MB or less."}), 413
+    attachment = AIProjectAttachment(
+        project_id=project.id,
+        user_id=user.id,
+        file_name=(uploaded.filename or "voice-note")[:255],
+        mime_type=mime_type,
+        data=content,
+    )
+    db.session.add(attachment)
+    db.session.flush()
+    db.session.add(AIProjectMessage(
+        project_id=project.id,
+        role="user",
+        content="Voice note received. Transcription is queued.",
+        attachment_id=attachment.id,
+    ))
+    db.session.commit()
+    create_or_queue_ai_job(
+        user,
+        project,
+        "Transcribe the attached voice note and continue helping with the project.",
+        job_type="voice_transcription",
+        attachment_id=attachment.id,
+    )
+    project.status = "queued"
+    db.session.commit()
+    return jsonify({"ok": True, "queued": True, "message": "Voice note saved. Transcription will resume automatically."}), 202
 
 
 @app.get("/api/ai/projects/<int:project_id>")
