@@ -158,12 +158,14 @@ def process_ai_queue(batch_size=5):
                     ))
                 job.status = "completed"
                 job.last_error_code = None
+                project.status = "planning"
                 project.updated_at = utcnow()
                 db.session.commit()
             else:
                 job.last_error_code = error_code or "temporary_failure"
                 if job.attempts >= 30:
                     job.status = "failed"
+                    project.status = "attention"
                     placeholder = AIProjectMessage.query.filter(
                         AIProjectMessage.project_id == project.id,
                         AIProjectMessage.role == "assistant",
