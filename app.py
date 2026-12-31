@@ -959,6 +959,7 @@ def created_bot_owner_panel():
         [{"text": "📋 Tasks Settings", "callback_data": "created_admin:tasks"}],
         [{"text": "📊 Statistics", "callback_data": "created_admin:statistics"}],
         [{"text": "📣 Broadcast", "callback_data": "created_admin:broadcast"}],
+        [{"text": "🖼 Photo Settings", "callback_data": "created_admin:photo_settings"}],
         [{"text": "🟢 Status Settings", "callback_data": "created_admin:status"}],
     ]}
 
@@ -1025,6 +1026,15 @@ def created_bot_join_keyboard(channels):
         rows.append([{"text": f"Join {username}", "url": url}])
     rows.append([{"text": "✅ I've Joined", "callback_data": "created_verify"}])
     return {"inline_keyboard": rows}
+
+
+def created_bot_send_photo(bot, chat_id, photo, caption=None, reply_markup=None):
+    payload = {"chat_id": chat_id, "photo": photo}
+    if caption:
+        payload["caption"] = caption[:1000]
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    return created_bot_api(bot, "sendPhoto", payload)
 
 
 def created_bot_send(bot, chat_id, text, reply_markup=None):
@@ -1347,6 +1357,22 @@ def created_bot_webhook(bot_id):
                     else:
                         for channel in channels:
                             created_bot_send(bot, chat_id, channel, {"inline_keyboard": [[{"text": "🗑 Remove", "callback_data": f"channel_remove:{key}:{channel}"}]]})
+                elif action == "photo_settings":
+                    created_bot_send(bot, chat_id, "🖼 PHOTO SETTINGS", {"inline_keyboard": [
+                        [{"text": "Set Welcome Photo", "callback_data": "created_admin:photo_set_welcome"}],
+                        [{"text": "Remove Welcome Photo", "callback_data": "created_admin:photo_remove_welcome"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action == "photo_set_welcome":
+                    settings["admin_state"] = {"type": "photo_welcome"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the photo you want to use as the bot's welcome image.")
+                elif action == "photo_remove_welcome":
+                    settings.pop("welcome_photo_file_id", None)
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Welcome photo removed.")
                 elif action == "configuration":
                     created_bot_send(bot, chat_id, "🔧 CONFIGURATION", {"inline_keyboard": [
                         [{"text": "✏️ Set Welcome Message", "callback_data": "created_admin:config_welcome"}],
@@ -1420,6 +1446,13 @@ def created_bot_webhook(bot_id):
             actor = message.get("from", {})
             chat_id = chat.get("id")
             text_value = (message.get("text") or "").strip()
+            if is_owner and current_settings.get("admin_state", {}).get("type") == "photo_welcome" and message.get("photo"):
+                current_settings["welcome_photo_file_id"] = message["photo"][-1]["file_id"]
+                current_settings.pop("admin_state", None)
+                config.settings = current_settings
+                db.session.commit()
+                created_bot_send(bot, chat_id, "Welcome photo saved.")
+                return jsonify({"ok": True})
             if chat.get("type") != "private" or not actor.get("id"):
                 return jsonify({"ok": True})
             config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
@@ -1721,7 +1754,10 @@ def created_bot_webhook(bot_id):
                         created_bot_send(bot, chat_id, "Device verification is enabled, but the Mini App URL is not configured. Contact the bot owner.")
                 else:
                     welcome_text = current_settings.get("welcome_message") or f"Welcome to {bot.name}! Choose an option:"
-                    created_bot_send(bot, chat_id, welcome_text, created_bot_menu())
+                    if current_settings.get("welcome_photo_file_id"):
+                        created_bot_send_photo(bot, chat_id, current_settings["welcome_photo_file_id"], welcome_text, created_bot_menu())
+                    else:
+                        created_bot_send(bot, chat_id, welcome_text, created_bot_menu())
             elif text_value == "/admin":
                 if not is_created_bot_admin(bot, actor["id"]):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner and approved admins.")
