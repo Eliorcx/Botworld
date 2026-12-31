@@ -983,6 +983,8 @@ def create_community_message(user):
     data = request.get_json(silent=True) or {}
     message = str(data.get("message", "")).strip()
     reply_to_id = data.get("reply_to_id")
+    if ai_request_is_restricted(message):
+        return jsonify({"ok": False, "error": "That message cannot be posted."}), 400
     if not message or len(message) > 2000:
         return jsonify({"ok": False, "error": "Enter a message of up to 2000 characters."}), 400
     reply_to = None
