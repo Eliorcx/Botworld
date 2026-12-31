@@ -15,7 +15,8 @@ from telegram.ext import (
 from app import (
     app, db, User, CreatedBot, BotMember, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
-    encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook, enforce_user_plan
+    encrypt_token, decrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook, enforce_user_plan,
+    ai_request_is_restricted
 )
 
 logging.basicConfig(
@@ -469,6 +470,9 @@ async def receive_broadcast_media(update: Update, context: ContextTypes.DEFAULT_
     context.user_data.pop("owner_action", None)
     message = update.message
     caption = (message.caption or "")[:1000]
+    if ai_request_is_restricted(caption):
+        await update.message.reply_text("That media broadcast cannot be sent.")
+        return
     media_method = None
     media_field = None
     file_id = None
@@ -625,6 +629,9 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text("Now send the broadcast text.")
                 return
             if action == "broadcast_text":
+                if ai_request_is_restricted(value):
+                    await update.message.reply_text("That broadcast cannot be sent.")
+                    return
                 audience = context.user_data.pop("broadcast_audience", "users")
                 sent = 0
                 failed = 0
