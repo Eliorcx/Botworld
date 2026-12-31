@@ -1416,6 +1416,8 @@ def apply_generated_bot_config(project, owner_id, generated):
             continue
         reward = max(Decimal("0"), Decimal(str(item.get("reward", "0"))))
         link = str(item.get("link", "")).strip()[:1000]
+        if link and not (link.startswith("https://") or re.fullmatch(r"@[A-Za-z0-9_]{5,32}", link)):
+            link = ""
         db.session.add(BotTask(
             bot_id=bot.id,
             title=title,
