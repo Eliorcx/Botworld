@@ -305,6 +305,7 @@ function toggleMenu() {
 }
 
 function showPage(page) {
+  if (page === "ai") activeProjectId = null;
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   document.getElementById(page).classList.add("active");
   document.getElementById("nav").style.display = "none";
@@ -976,6 +977,15 @@ async function loadProjectHistory() {
   } catch (error) { box.textContent = error.message; }
 }
 
+async function buildAIProjectFromHistory(id, type) {
+  try {
+    const endpoint = type === "bot" ? "/api/ai/projects/" + id + "/build-bot" : "/api/ai/projects/" + id + "/build";
+    const data = await api(endpoint, {method:"POST", body:JSON.stringify({})});
+    toast(data.queued ? data.message : (data.message || data.url || "Project build complete."));
+    await openAIProject(id);
+  } catch (error) { toast(error.message); }
+}
+
 async function openAIProject(id) {
   activeProjectId = id;
   const box = document.getElementById("projectHistory");
@@ -986,6 +996,40 @@ async function openAIProject(id) {
     const heading = document.createElement("h3");
     heading.textContent = data.project.name;
     box.append(heading);
+    const projectAction = document.createElement("div");
+    projectAction.className = "row";
+    if (["website", "mini_app"].includes(data.project.project_type)) {
+      const buildSite = document.createElement("button");
+      buildSite.className = "primary";
+      buildSite.textContent = data.project.project_type === "mini_app" ? "Build & Publish Mini App" : "Build & Publish Website";
+      buildSite.onclick = function() { buildAIProjectFromHistory(id, "website"); };
+      projectAction.append(buildSite);
+    }
+    if (data.project.project_type === "telegram_bot" && data.project.bot_id) {
+      const buildBot = document.createElement("button");
+      buildBot.className = "primary";
+      buildBot.textContent = "Build Telegram Bot";
+      buildBot.onclick = function() { buildAIProjectFromHistory(id, "bot"); };
+      projectAction.append(buildBot);
+    }
+    if (data.project.project_type === "telegram_bot" && !data.project.bot_id) {
+      const tokenInput = document.createElement("input");
+      tokenInput.type = "password";
+      tokenInput.placeholder = "BotFather token (secure connection)";
+      const connect = document.createElement("button");
+      connect.className = "secondary";
+      connect.textContent = "Connect Bot";
+      connect.onclick = async function() {
+        try {
+          const connected = await api("/api/ai/projects/" + id + "/connect-bot", {method:"POST", body:JSON.stringify({token:tokenInput.value.trim()})});
+          tokenInput.value = "";
+          toast(connected.message);
+          await openAIProject(id);
+        } catch (error) { toast(error.message); }
+      };
+      projectAction.append(tokenInput, connect);
+    }
+    if (projectAction.childNodes.length) box.append(projectAction);
     data.messages.forEach(function(item) {
       const message = document.createElement("div");
       message.className = "message";
