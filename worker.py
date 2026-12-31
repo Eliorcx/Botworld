@@ -213,6 +213,9 @@ def enforce_expired_premium_limits():
         ).all()
         for user in expired_users:
             enforce_user_plan(user)
+        cutoff = utcnow() - timedelta(days=30)
+        BotProcessedUpdate.query.filter(BotProcessedUpdate.created_at < cutoff).delete(synchronize_session=False)
+        db.session.commit()
         db.session.remove()
 
 
