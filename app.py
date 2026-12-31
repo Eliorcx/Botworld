@@ -1034,7 +1034,9 @@ def groq_project_reply(project, prompt):
             "chat. Ask for a project name and clarify the requested features one step at a time. Support English, "
             "Chinese, Nigerian Pidgin, and other languages. Keep each project isolated. Do not claim a project is "
             "published until a real deployment has succeeded. If the request is for an existing project, tell the "
-            "user to continue it from History. Be honest about what is implemented versus planned."
+            "user to continue it from History. For Telegram bots, implement only features supported by BOT WORLD's "
+            "current runtime and explain unsupported requests before claiming they are built. Be honest about what "
+            "is implemented versus planned."
         )
     }]
     has_image = False
