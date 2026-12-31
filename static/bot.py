@@ -871,7 +871,10 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.session.flush()
             db.session.add(BotConfiguration(bot_id=created.id, settings={}))
             db.session.commit()
-            runtime_active = configure_created_bot_webhook(created, token)
+            try:
+                runtime_active = configure_created_bot_webhook(created, token)
+            except Exception:
+                runtime_active = False
         status_text = "Active" if runtime_active else "Token validated and stored; runtime is waiting for WEBHOOK_BASE_URL."
         await update.message.reply_text(
             "✅ Bot Connected Successfully!\n\n"
