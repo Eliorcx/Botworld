@@ -795,20 +795,21 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 banned = [int(item) for item in setting_value("botworld_banned_users", [])]
                 if action == "ban":
-                    if user.telegram_id not in banned:
+                    already_banned = user.telegram_id in banned
+                    if not already_banned:
                         banned.append(user.telegram_id)
-                    previous_states = setting_value("botworld_ban_bot_states", {})
-                    previous_states[str(user.telegram_id)] = {
-                        "bots": {
-                            str(item.id): bool(item.active)
-                            for item in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all()
-                        },
-                        "published_apps": {
-                            str(item.id): bool(item.published)
-                            for item in PublishedApp.query.filter_by(owner_id=user.id).all()
-                        },
-                    }
-                    save_setting("botworld_ban_bot_states", previous_states)
+                        previous_states = setting_value("botworld_ban_bot_states", {})
+                        previous_states[str(user.telegram_id)] = {
+                            "bots": {
+                                str(item.id): bool(item.active)
+                                for item in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all()
+                            },
+                            "published_apps": {
+                                str(item.id): bool(item.published)
+                                for item in PublishedApp.query.filter_by(owner_id=user.id).all()
+                            },
+                        }
+                        save_setting("botworld_ban_bot_states", previous_states)
                     for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
                         try:
                             telegram_request("deleteWebhook", token=decrypt_token(bot.encrypted_token), payload={"drop_pending_updates": False})
