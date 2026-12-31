@@ -652,8 +652,10 @@ async function loadPremium() {
     const data = await api("/api/premium");
     const expiry = data.expires_at ? new Date(data.expires_at) : null;
     box.innerHTML = '<h3>' + (data.active ? "Premium Active" : "Free Plan") + '</h3>' +
-      '<p class="muted">' + (expiry ? "Expires: " + expiry.toLocaleString() : "No active Premium expiry.") + '</p>' +
-      '<div id="premiumCountdown" class="message"></div><h3>Premium Features</h3><ul>' +
+      '<p class="muted">' + (data.activated_at ? "Activated: " + new Date(data.activated_at).toLocaleString() + "<br>" : "") +
+      (expiry ? "Expires: " + expiry.toLocaleString() : "No active Premium expiry.") + '</p>' +
+      '<div id="premiumCountdown" class="message"></div>' +
+      '<p class="muted">Contact @Elior_plus before expiry to arrange renewal.</p><h3>Premium Features</h3><ul>' +
       data.features.map(item => '<li>' + safe(item) + '</li>').join("") + '</ul>';
     if (premiumCountdownTimer) clearInterval(premiumCountdownTimer);
     const update = function() {
