@@ -1151,6 +1151,10 @@ def connect_ai_project_bot(user, project_id):
     existing = CreatedBot.query.filter_by(bot_id=int(details["id"])).first()
     if existing and existing.owner_id != user.id:
         return jsonify({"ok": False, "error": "This bot is already connected to another BOT WORLD account."}), 409
+    if existing and existing.deleted:
+        return jsonify({"ok": False, "error": "This bot was deleted from BOT WORLD. Connect a different bot."}), 409
+    if project.bot_id and (not existing or project.bot_id != existing.id):
+        return jsonify({"ok": False, "error": "This project already has a different Telegram bot connected."}), 409
     if existing:
         bot = existing
     else:
