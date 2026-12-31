@@ -237,6 +237,10 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not platform_owner(query.from_user.id):
             await query.answer("Access denied.", show_alert=True)
             return
+        context.user_data.pop("owner_action", None)
+        context.user_data.pop("broadcast_audience", None)
+        context.user_data.pop("appeal_index", None)
+        context.user_data.pop("support_message_id", None)
         await query.answer()
         await query.edit_message_text("👑 BOT WORLD OWNER PANEL", reply_markup=owner_menu())
         return
@@ -882,7 +886,14 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["awaiting_bot_token"] = False
-    await update.message.reply_text("You are back at the main menu.", reply_markup=main_menu())
+    context.user_data.pop("owner_action", None)
+    context.user_data.pop("broadcast_audience", None)
+    context.user_data.pop("appeal_index", None)
+    context.user_data.pop("support_message_id", None)
+    if platform_owner(update.effective_user.id):
+        await update.message.reply_text("Current action cancelled.", reply_markup=owner_menu())
+    else:
+        await update.message.reply_text("You are back at the main menu.", reply_markup=main_menu())
 
 
 def run():
