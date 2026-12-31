@@ -516,7 +516,7 @@ async def receive_broadcast_media(update: Update, context: ContextTypes.DEFAULT_
                         sent += 1
                     else:
                         failed += 1
-                except requests.RequestException:
+                except (requests.RequestException, ValueError):
                     failed += 1
 
     await update.message.reply_text(f"Media broadcast finished. Sent: {sent}. Failed: {failed}.")
