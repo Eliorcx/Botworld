@@ -1084,8 +1084,8 @@ def connect_ai_project_bot(user, project_id):
     project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
     if not project:
         return jsonify({"ok": False, "error": "Project not found."}), 404
-    if project.project_type != "telegram_bot":
-        return jsonify({"ok": False, "error": "Secure bot connection is only for Telegram bot projects."}), 400
+    if project.project_type not in ("telegram_bot", "mini_app"):
+        return jsonify({"ok": False, "error": "Secure bot connection is only for Telegram bot and Mini App projects."}), 400
     data = request.get_json(silent=True) or {}
     token = str(data.get("token", "")).strip()
     if not token or len(token) > 200 or ":" not in token:
@@ -1314,6 +1314,19 @@ def build_ai_website(user, project_id):
         db.session.commit()
         return jsonify({"ok": True, "queued": True, "message": "Website build saved. It will resume automatically when AI capacity is available."}), 202
     url = publish_generated_website(project, user.id, generated, request.host_url.rstrip("/"))
+    if project.project_type == "mini_app" and project.bot_id:
+        linked_bot = db.session.get(CreatedBot, project.bot_id)
+        if linked_bot:
+            try:
+                telegram_request("setChatMenuButton", token=decrypt_token(linked_bot.encrypted_token), payload={
+                    "menu_button": {
+                        "type": "web_app",
+                        "text": "Open App",
+                        "web_app": {"url": url},
+                    }
+                })
+            except Exception:
+                app.logger.warning("Mini App menu button setup failed for project_id=%s", project.id)
     db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content="Your website has been published: " + url))
     db.session.commit()
     return jsonify({"ok": True, "queued": False, "url": url, "title": generated["title"]})
