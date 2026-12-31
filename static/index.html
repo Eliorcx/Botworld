@@ -305,7 +305,17 @@ function toggleMenu() {
 }
 
 function showPage(page) {
-  if (page === "ai") activeProjectId = null;
+  if (page === "ai") {
+    activeProjectId = null;
+    const conversation = document.getElementById("aiConversation");
+    if (conversation) conversation.textContent = "Start a new project here. Use History to continue an existing project.";
+    const connect = document.getElementById("aiBotConnect");
+    if (connect) connect.classList.add("hidden");
+    const buildBot = document.getElementById("aiBotBuild");
+    if (buildBot) buildBot.classList.add("hidden");
+    const buildSite = document.getElementById("aiWebsiteBuild");
+    if (buildSite) buildSite.classList.add("hidden");
+  }
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   document.getElementById(page).classList.add("active");
   document.getElementById("nav").style.display = "none";
