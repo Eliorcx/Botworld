@@ -14,7 +14,7 @@ from telegram.ext import (
 from app import (
     app, db, User, CreatedBot, AppSetting, SupportMessage, OWNER_ID,
     MINI_APP_URL, SUPPORT_USERNAME, generate_special_id,
-    encrypt_token, telegram_request, BotConfiguration
+    encrypt_token, telegram_request, BotConfiguration, configure_created_bot_webhook
 )
 
 logging.basicConfig(
@@ -531,7 +531,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 username=details["username"],
                 encrypted_token=encrypt_token(token),
                 owner_id=user.id,
-                active=True,
+                active=False,
                 deleted=False,
             )
             db.session.add(created)
