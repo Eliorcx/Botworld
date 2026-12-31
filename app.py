@@ -568,7 +568,6 @@ def bot_to_dict(bot):
         "name": bot.name,
         "username": bot.username,
         "active": bot.active,
-        "created_at": bot.created_at.isoformat(),
         "deleted": bot.deleted,
         "created_at": bot.created_at.isoformat() if bot.created_at else None,
         "total_users": BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
@@ -578,11 +577,6 @@ def bot_to_dict(bot):
 # --------------------------------------------------
 # WEBSITE
 # --------------------------------------------------
-
-@app.get("/health")
-def health_check():
-    return jsonify({"ok": True, "service": "BOT WORLD"})
-
 
 @app.get("/")
 def home():
