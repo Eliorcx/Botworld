@@ -84,11 +84,15 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
     </div>
   </div>
 
+  <div class="card">
+    <div class="muted">Telegram ID</div>
+    <strong id="telegramId">Loading...</strong>
+  </div>
   <div class="grid">
     <div class="stat"><small>Active Bots</small><strong id="activeBots">—</strong></div>
     <div class="stat"><small>Total Bots</small><strong id="totalBots">—</strong></div>
     <div class="stat"><small>Deleted Bots</small><strong id="deletedBots">—</strong></div>
-    <div class="stat"><small>Membership</small><strong id="premiumStatus">—</strong></div>
+    <div class="stat"><small>Account Plan</small><strong id="premiumStatus">—</strong></div>
   </div>
 
   <div class="card" style="margin-top:14px">
@@ -251,11 +255,11 @@ async function loadDashboard() {
     const data = await api("/api/dashboard");
 
     document.getElementById("specialId").textContent = data.special_id;
+    document.getElementById("telegramId").textContent = data.telegram_id;
     document.getElementById("activeBots").textContent = data.active_bots;
     document.getElementById("totalBots").textContent = data.total_bots;
     document.getElementById("deletedBots").textContent = data.deleted_bots;
-    document.getElementById("premiumStatus").textContent =
-      data.premium ? "Active" : "Free";
+    document.getElementById("premiumStatus").textContent = data.account_plan;
 
     document.getElementById("premiumExpiry").textContent =
       data.premium && data.premium_until
