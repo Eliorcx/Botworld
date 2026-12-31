@@ -2008,11 +2008,18 @@ def attach_pending_referral(bot, person):
 
 
 def created_bot_missing_channels(bot, telegram_id, settings):
-    channels = ["@Elior_updates"] + list(settings.get("required_channels", []))
+    channels = ["@Elior_updates"] + [
+        channel for channel in settings.get("required_channels", [])
+        if channel not in ("@Elior_updates", "https://t.me/Elior_updates")
+    ]
     missing = []
     for channel in channels:
         try:
-            member = created_bot_api(bot, "getChatMember", {"chat_id": channel, "user_id": int(telegram_id)})
+            payload = {"chat_id": channel, "user_id": int(telegram_id)}
+            if channel == "@Elior_updates":
+                member = telegram_request("getChatMember", payload=payload)
+            else:
+                member = created_bot_api(bot, "getChatMember", payload)
             if member.get("status") in ("left", "kicked") or (member.get("status") == "restricted" and not member.get("is_member", False)):
                 missing.append(channel)
         except Exception:
