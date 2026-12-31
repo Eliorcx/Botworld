@@ -1026,6 +1026,7 @@ def created_bot_webhook(bot_id):
                         [{"text": "➕ Add Task", "callback_data": "created_admin:task_add"}],
                         [{"text": "📂 View / Remove Tasks", "callback_data": "created_admin:task_list"}],
                         [{"text": "🔢 Required Tasks Before Withdrawal", "callback_data": "created_admin:task_required"}],
+                        [{"text": "⭐ Telegram Channel Auto Verify", "callback_data": "created_admin:task_auto_verify"}],
                         [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
                     ]})
                 elif action == "task_add":
@@ -1045,6 +1046,41 @@ def created_bot_webhook(bot_id):
                     else:
                         for task in tasks:
                             created_bot_send(bot, chat_id, f"{task.title}\nReward: {task.reward}\n{task.description}", {"inline_keyboard": [[{"text": "🗑 Remove Task", "callback_data": f"task_remove:{task.id}"}]]})
+                elif action == "earning":
+                    created_bot_send(bot, chat_id, "⚙️ EARNING SETTINGS\nCurrency is selected by the platform. Current currency: " + str(settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")), {"inline_keyboard": [
+                        [{"text": "Referral Reward", "callback_data": "created_admin:earning_referral"}],
+                        [{"text": "Daily Bonus", "callback_data": "created_admin:earning_bonus"}],
+                        [{"text": "Minimum Withdrawal", "callback_data": "created_admin:earning_min"}],
+                        [{"text": "Maximum Withdrawal", "callback_data": "created_admin:earning_max"}],
+                        [{"text": "Add Balance", "callback_data": "created_admin:balance_add"}],
+                        [{"text": "Deduct Balance", "callback_data": "created_admin:balance_deduct"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action in ("earning_referral", "earning_bonus", "earning_min", "earning_max"):
+                    setting_keys = {
+                        "earning_referral": ("referral_reward", "Send the referral reward amount."),
+                        "earning_bonus": ("daily_bonus", "Send the daily bonus amount."),
+                        "earning_min": ("minimum_withdrawal", "Send the minimum withdrawal amount."),
+                        "earning_max": ("maximum_withdrawal", "Send the maximum withdrawal amount."),
+                    }
+                    setting_key, prompt = setting_keys[action]
+                    settings["admin_state"] = {"type": "set_number", "key": setting_key}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, prompt + " Use 0 to disable.")
+                elif action in ("balance_add", "balance_deduct"):
+                    settings["admin_state"] = {"type": "balance_adjust", "operation": "add" if action == "balance_add" else "deduct", "step": "telegram_id"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the user's Telegram ID.")
+                elif action == "task_auto_verify":
+                    if not bot.owner.is_premium:
+                        created_bot_send(bot, chat_id, "Premium is required for Telegram channel Auto Verify.")
+                    else:
+                        settings["auto_verify_channels"] = not bool(settings.get("auto_verify_channels"))
+                        config.settings = settings
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, "Telegram channel Auto Verify is now " + ("ON" if settings["auto_verify_channels"] else "OFF") + ". The bot must be an administrator in each channel.")
                 elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "statistics", "broadcast"):
                     labels = {
                         "earning": "EARNING SETTINGS",
@@ -1105,6 +1141,76 @@ def created_bot_webhook(bot_id):
             if admin_state:
                 step = admin_state.get("step")
                 state_data = admin_state.setdefault("data", {})
+                if admin_state.get("type") == "set_number":
+                    try:
+                        number = Decimal(text_value)
+                        if not number.is_finite() or number < 0:
+                            raise InvalidOperation()
+                    except (InvalidOperation, ValueError):
+                        created_bot_send(bot, chat_id, "Send a valid number of 0 or more.")
+                        return jsonify({"ok": True})
+                    key = admin_state["key"]
+                    if key == "minimum_withdrawal" and number > Decimal(str(current_settings.get("maximum_withdrawal", "999999999"))):
+                        created_bot_send(bot, chat_id, "The minimum cannot be greater than the current maximum.")
+                        return jsonify({"ok": True})
+                    if key == "maximum_withdrawal" and number < Decimal(str(current_settings.get("minimum_withdrawal", "0"))):
+                        created_bot_send(bot, chat_id, "The maximum cannot be lower than the current minimum.")
+                        return jsonify({"ok": True})
+                    current_settings[key] = str(number)
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, f"{key.replace('_', ' ').title()} saved: {number}")
+                    return jsonify({"ok": True})
+                if admin_state.get("type") == "balance_adjust":
+                    if admin_state.get("step") == "telegram_id":
+                        try:
+                            target_id = int(text_value)
+                        except ValueError:
+                            created_bot_send(bot, chat_id, "Send a valid Telegram ID.")
+                            return jsonify({"ok": True})
+                        target = BotMember.query.filter_by(bot_id=bot.id, telegram_id=target_id).first()
+                        if not target:
+                            current_settings.pop("admin_state", None)
+                            config.settings = current_settings
+                            db.session.commit()
+                            created_bot_send(bot, chat_id, "User cannot be found.")
+                            return jsonify({"ok": True})
+                        admin_state["target_id"] = target_id
+                        admin_state["step"] = "amount"
+                        config.settings = current_settings
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, "Send the amount to " + admin_state["operation"] + ".")
+                        return jsonify({"ok": True})
+                    try:
+                        amount = Decimal(text_value)
+                        if not amount.is_finite() or amount <= 0:
+                            raise InvalidOperation()
+                    except (InvalidOperation, ValueError):
+                        created_bot_send(bot, chat_id, "Send a valid amount greater than zero.")
+                        return jsonify({"ok": True})
+                    target = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(admin_state["target_id"])).first()
+                    if not target:
+                        created_bot_send(bot, chat_id, "User cannot be found.")
+                    else:
+                        balance = Decimal(str(target.balance or "0"))
+                        if admin_state["operation"] == "add":
+                            target.balance = balance + amount
+                        elif balance < amount:
+                            created_bot_send(bot, chat_id, "The user's balance is too low to deduct that amount.")
+                            return jsonify({"ok": True})
+                        else:
+                            target.balance = balance - amount
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Balance updated. New balance: {target.balance} {current_settings.get('currency') or os.getenv('DEFAULT_CURRENCY', 'NGN')}.")
+                        try:
+                            created_bot_send(bot, target.telegram_id, f"Your balance was updated by the bot owner. New balance: {target.balance} {current_settings.get('currency') or os.getenv('DEFAULT_CURRENCY', 'NGN')}.")
+                        except Exception:
+                            pass
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    return jsonify({"ok": True})
                 if admin_state.get("type") == "task_required":
                     try:
                         required = int(text_value)
