@@ -878,6 +878,212 @@ def search_bot(user):
 
 
 # --------------------------------------------------
+# COMMUNITY CHAT
+# --------------------------------------------------
+
+@app.get("/api/community/messages")
+@require_user
+def community_messages(user):
+    messages = CommunityMessage.query.order_by(CommunityMessage.created_at.desc()).limit(100).all()
+    messages.reverse()
+    return jsonify({"ok": True, "messages": [{
+        "id": item.id,
+        "user": item.sender.username or item.sender.first_name or item.sender.special_id,
+        "special_id": item.sender.special_id,
+        "message": item.message,
+        "reply_to_id": item.reply_to_id,
+        "reply_to": item.reply_to.message[:160] if item.reply_to else None,
+        "message_type": item.message_type,
+        "created_at": item.created_at.isoformat(),
+    } for item in messages]})
+
+
+@app.post("/api/community/messages")
+@require_user
+def create_community_message(user):
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message", "")).strip()
+    reply_to_id = data.get("reply_to_id")
+    if not message or len(message) > 2000:
+        return jsonify({"ok": False, "error": "Enter a message of up to 2000 characters."}), 400
+    reply_to = None
+    if reply_to_id is not None:
+        reply_to = db.session.get(CommunityMessage, int(reply_to_id))
+        if not reply_to:
+            return jsonify({"ok": False, "error": "The message you are replying to was not found."}), 404
+    item = CommunityMessage(user_id=user.id, message=message, reply_to_id=reply_to.id if reply_to else None)
+    db.session.add(item)
+    db.session.commit()
+    return jsonify({"ok": True, "id": item.id})
+
+
+# --------------------------------------------------
+# AI PROJECT WORKSPACE
+# --------------------------------------------------
+
+def ai_request_is_restricted(prompt):
+    text_value = prompt.lower()
+    restricted_terms = (
+        "casino", "sports betting", "sportsbook", "wagering", "betting app",
+        "gambling", "weapon", "firearm", "explosive", "drug marketplace",
+    )
+    excluded_project_types = (
+        "ai chatbot", "chatbot product", "bot creator platform",
+        "bot builder platform", "group bot",
+    )
+    return any(term in text_value for term in restricted_terms + excluded_project_types)
+
+
+def groq_project_reply(project, prompt):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None, "missing_key"
+    history = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).limit(24).all()
+    messages = [{
+        "role": "system",
+        "content": (
+            "You are the BOT WORLD project-building assistant. Help users plan and build ordinary Telegram bots, "
+            "Telegram Mini Apps, and websites. Do not design gambling, betting, weapons, dangerous or age-restricted "
+            "services, AI chatbot products, bot-creator platforms, or group bots. For a new Telegram bot, ask for its "
+            "username, then ask the user to submit its BotFather token only through the secure token field, never in "
+            "chat. Ask for a project name and clarify the requested features one step at a time. Support English, "
+            "Chinese, Nigerian Pidgin, and other languages. Keep each project isolated. Do not claim a project is "
+            "published until a real deployment has succeeded. If the request is for an existing project, tell the "
+            "user to continue it from History. Be honest about what is implemented versus planned."
+        )
+    }]
+    for item in history:
+        messages.append({"role": item.role, "content": item.content})
+    messages.append({"role": "user", "content": prompt})
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "messages": messages,
+            "temperature": 0.3,
+        },
+        timeout=45,
+    )
+    if response.status_code == 429:
+        return None, "rate_limited"
+    response.raise_for_status()
+    data = response.json()
+    choices = data.get("choices") or []
+    if not choices:
+        return None, "empty_response"
+    return choices[0]["message"]["content"], None
+
+
+def create_or_queue_ai_job(user, project, prompt):
+    job = AIJob(
+        user_id=user.id,
+        project_id=project.id,
+        prompt=prompt,
+        status="queued",
+        attempts=0,
+        next_retry_at=utcnow(),
+    )
+    db.session.add(job)
+    db.session.commit()
+    AIProjectMessage.query.filter_by(project_id=project.id, role="assistant").count()
+    db.session.add(AIProjectMessage(
+        project_id=project.id,
+        role="assistant",
+        content="Your request has been saved. AI capacity is temporarily unavailable; BOT WORLD will resume it automatically.",
+    ))
+    db.session.commit()
+    return job
+
+
+@app.get("/api/ai/projects")
+@require_user
+def list_ai_projects(user):
+    projects = AIProject.query.filter_by(user_id=user.id).order_by(AIProject.updated_at.desc()).all()
+    return jsonify({"ok": True, "projects": [{
+        "id": item.id,
+        "name": item.name,
+        "project_type": item.project_type,
+        "status": item.status,
+        "updated_at": item.updated_at.isoformat(),
+    } for item in projects]})
+
+
+@app.post("/api/ai/projects")
+@require_user
+def create_ai_project(user):
+    data = request.get_json(silent=True) or {}
+    prompt = str(data.get("prompt", "")).strip()
+    if not prompt or len(prompt) > 12000:
+        return jsonify({"ok": False, "error": "Describe your new project in up to 12000 characters."}), 400
+    if ai_request_is_restricted(prompt):
+        return jsonify({"ok": False, "error": "BOT WORLD AI cannot create that type of project. Describe an ordinary bot, Mini App, or website instead."}), 400
+    project = AIProject(user_id=user.id, name=prompt[:90], project_type="undetermined", status="planning")
+    db.session.add(project)
+    db.session.flush()
+    db.session.add(AIProjectMessage(project_id=project.id, role="user", content=prompt))
+    db.session.commit()
+    try:
+        answer, error_code = groq_project_reply(project, prompt)
+    except requests.RequestException:
+        answer, error_code = None, "temporarily_unavailable"
+    if error_code:
+        create_or_queue_ai_job(user, project, prompt)
+        project.status = "queued"
+        db.session.commit()
+        return jsonify({"ok": True, "queued": True, "project_id": project.id, "message": "Your project request is saved and queued. It will resume when AI capacity is available."}), 202
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=answer))
+    project.status = "planning"
+    db.session.commit()
+    return jsonify({"ok": True, "queued": False, "project_id": project.id, "reply": answer})
+
+
+@app.get("/api/ai/projects/<int:project_id>")
+@require_user
+def get_ai_project(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    messages = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).all()
+    return jsonify({
+        "ok": True,
+        "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status},
+        "messages": [{"role": item.role, "content": item.content, "created_at": item.created_at.isoformat()} for item in messages],
+    })
+
+
+@app.post("/api/ai/projects/<int:project_id>/messages")
+@require_user
+def continue_ai_project(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    data = request.get_json(silent=True) or {}
+    prompt = str(data.get("prompt", "")).strip()
+    if not prompt or len(prompt) > 12000:
+        return jsonify({"ok": False, "error": "Enter a message of up to 12000 characters."}), 400
+    if ai_request_is_restricted(prompt):
+        return jsonify({"ok": False, "error": "BOT WORLD AI cannot help build that type of project."}), 400
+    db.session.add(AIProjectMessage(project_id=project.id, role="user", content=prompt))
+    project.updated_at = utcnow()
+    db.session.commit()
+    try:
+        answer, error_code = groq_project_reply(project, prompt)
+    except requests.RequestException:
+        answer, error_code = None, "temporarily_unavailable"
+    if error_code:
+        create_or_queue_ai_job(user, project, prompt)
+        project.status = "queued"
+        db.session.commit()
+        return jsonify({"ok": True, "queued": True, "message": "Your message is saved and queued. It will resume automatically."}), 202
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=answer))
+    project.status = "planning"
+    project.updated_at = utcnow()
+    db.session.commit()
+    return jsonify({"ok": True, "queued": False, "reply": answer})
+
+
+# --------------------------------------------------
 # SUPPORT
 # --------------------------------------------------
 
