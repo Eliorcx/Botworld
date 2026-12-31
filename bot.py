@@ -372,7 +372,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("Broadcasting to individual created-bot audiences is not available until that runtime is implemented.")
         if audience in ("users", "both"):
             with flask_app.app_context():
-                recipients = [u.telegram_id for u in User.query.filter_by(banned=False).all()]
+                recipients = [u.telegram_id for u in User.query.filter_by(banned=False).all() if not u.is_premium]
             sent = failed = 0
             for recipient in recipients:
                 try:
