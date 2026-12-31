@@ -1803,17 +1803,22 @@ def created_bot_status_panel():
     ]}
 
 
-def created_bot_menu():
-    return {
-        "keyboard": [
-            [{"text": "👤 Account"}, {"text": "👥 Invite"}],
-            [{"text": "📋 Tasks"}, {"text": "🎁 Bonus"}],
-            [{"text": "🎟 Gift Code"}, {"text": "💸 Withdraw"}],
-            [{"text": "💬 Support"}, {"text": "📊 Statistics"}],
-            [{"text": "✉️ Owner's Chat"}, {"text": "🔄 Refresh"}],
-        ],
-        "resize_keyboard": True,
-    }
+def created_bot_menu(bot):
+    config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+    settings = config.settings if config and isinstance(config.settings, dict) else {}
+    keyboard = [
+        [{"text": "👤 Account"}, {"text": "👥 Invite"}],
+        [{"text": "📋 Tasks"}, {"text": "🎁 Bonus"}],
+        [{"text": "🎟 Gift Code"}, {"text": "💸 Withdraw"}],
+        [{"text": "💬 Support"}, {"text": "📊 Statistics"}],
+        [{"text": "✉️ Owner's Chat"}, {"text": "🔄 Refresh"}],
+    ]
+    custom = settings.get("custom_menu", [])
+    for index in range(0, len(custom), 2):
+        row = [{"text": item["label"]} for item in custom[index:index + 2] if item.get("label")]
+        if row:
+            keyboard.append(row)
+    return {"keyboard": keyboard, "resize_keyboard": True}
 
 
 def attach_pending_referral(bot, person):
@@ -2272,7 +2277,7 @@ def created_bot_webhook(bot_id):
                         else:
                             created_bot_send(bot, chat_id, "Device verification is enabled, but the Mini App URL is not configured. Contact the bot owner.")
                     else:
-                        created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu())
+                        created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu(bot))
                     telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Membership verified."})
                 else:
                     created_bot_send(bot, chat_id, "Kindly join all required channels first.", created_bot_join_keyboard(missing_channels))
