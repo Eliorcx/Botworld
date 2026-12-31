@@ -1294,19 +1294,23 @@ def get_ai_project(user, project_id):
     if not project:
         return jsonify({"ok": False, "error": "Project not found."}), 404
     messages = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).all()
-    return jsonify({
-        "ok": True,
-        "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status, "bot_id": project.bot_id},
-        "messages": [{
+    serialized_messages = []
+    for item in messages:
+        attachment = db.session.get(AIProjectAttachment, item.attachment_id) if item.attachment_id else None
+        serialized_messages.append({
             "role": item.role,
             "content": item.content,
             "created_at": item.created_at.isoformat(),
             "attachment": ({
-                "id": item.attachment.id,
-                "file_name": item.attachment.file_name,
-                "mime_type": item.attachment.mime_type,
-            } if item.attachment_id and db.session.get(AIProjectAttachment, item.attachment_id) else None),
-        } for item in messages],
+                "id": attachment.id,
+                "file_name": attachment.file_name,
+                "mime_type": attachment.mime_type,
+            } if attachment else None),
+        })
+    return jsonify({
+        "ok": True,
+        "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status, "bot_id": project.bot_id},
+        "messages": serialized_messages,
     })
 
 
