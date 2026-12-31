@@ -179,6 +179,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_main_menu(update.message, user)
 
 
+def owner_back_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back to Owner Panel", callback_data="owner_home")]])
+
+
 def owner_menu():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("⭐ Activate Premium", callback_data="owner_premium_on")],
@@ -228,6 +232,13 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data == "owner_home":
+        if not platform_owner(query.from_user.id):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        await query.answer()
+        await query.edit_message_text("👑 BOT WORLD OWNER PANEL", reply_markup=owner_menu())
+        return
     if query.data.startswith("owner_broadcast_"):
         if not platform_owner(query.from_user.id):
             await query.answer("Access denied.", show_alert=True)
@@ -249,7 +260,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         appeal_index = int(query.data.rsplit("_", 1)[1])
         context.user_data["owner_action"] = "appeal_reply"
         context.user_data["appeal_index"] = appeal_index
-        await query.message.reply_text("Send your reply to this appeal.")
+        await query.message.reply_text("Send your reply to this appeal.", reply_markup=owner_back_keyboard())
         return
     if query.data.startswith("owner_support_reply_"):
         if not platform_owner(query.from_user.id):
