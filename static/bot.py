@@ -401,10 +401,40 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"🤖 {created.name} (@{created.username})\n\nAPI Token: ••••••••••••••••\nConnected: {connected}\nStatus: {'Active' if created.active else 'Stopped'}",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("👁 Reveal Token", callback_data=f"createdbot_reveal_{created.id}")],
+                    [InlineKeyboardButton("⏹ Stop Bot" if created.active else "▶️ Start Bot", callback_data=f"createdbot_stop_{created.id}" if created.active else f"createdbot_start_{created.id}")],
                     [InlineKeyboardButton("🗑 Delete Bot", callback_data=f"createdbot_delete_{created.id}")],
                     [InlineKeyboardButton("⬅️ My Bots", callback_data="mybots")],
                 ]),
             )
+        elif query.data.startswith("createdbot_start_"):
+            bot_id = int(query.data.rsplit("_", 1)[1])
+            created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+            if not created:
+                await query.answer("Bot not found.", show_alert=True)
+                return
+            try:
+                started = configure_created_bot_webhook(created, decrypt_token(created.encrypted_token))
+            except Exception:
+                started = False
+            if started:
+                await query.answer("Bot started.")
+                await query.edit_message_text(f"@{created.username} is active.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ My Bots", callback_data="mybots")]]))
+            else:
+                await query.answer("Webhook setup is not ready.", show_alert=True)
+        elif query.data.startswith("createdbot_stop_"):
+            bot_id = int(query.data.rsplit("_", 1)[1])
+            created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+            if not created:
+                await query.answer("Bot not found.", show_alert=True)
+                return
+            try:
+                telegram_request("deleteWebhook", token=decrypt_token(created.encrypted_token), payload={"drop_pending_updates": False})
+            except Exception:
+                pass
+            created.active = False
+            db.session.commit()
+            await query.answer("Bot stopped.")
+            await query.edit_message_text(f"@{created.username} is stopped.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("▶️ Start Bot", callback_data=f"createdbot_start_{created.id}")], [InlineKeyboardButton("⬅️ My Bots", callback_data="mybots")]]))
         elif query.data.startswith("createdbot_reveal_"):
             bot_id = int(query.data.rsplit("_", 1)[1])
             created = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
