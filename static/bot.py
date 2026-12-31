@@ -475,35 +475,47 @@ async def receive_broadcast_media(update: Update, context: ContextTypes.DEFAULT_
 
     sent = 0
     failed = 0
-    if audience in ("users", "both"):
-        for recipient in User.query.all():
-            try:
-                await context.bot.copy_message(
-                    chat_id=recipient.telegram_id,
-                    from_chat_id=update.effective_chat.id,
-                    message_id=message.message_id,
-                )
-                sent += 1
-            except TelegramError:
-                failed += 1
+    with app.app_context():
+        user_ids = [recipient.telegram_id for recipient in User.query.all()] if audience in ("users", "both") else []
+        bot_targets = []
+        if audience in ("bots", "both"):
+            for created in CreatedBot.query.filter_by(active=True, deleted=False).all():
+                token_value = decrypt_token(created.encrypted_token)
+                member_ids = [
+                    recipient.telegram_id
+                    for recipient in BotMember.query.filter_by(bot_id=created.id, verified=True).all()
+                ]
+                bot_targets.append((token_value, member_ids))
 
-    if audience in ("bots", "both"):
+    for recipient_id in user_ids:
+        try:
+            await context.bot.copy_message(
+                chat_id=recipient_id,
+                from_chat_id=update.effective_chat.id,
+                message_id=message.message_id,
+            )
+            sent += 1
+        except TelegramError:
+            failed += 1
+
+    if bot_targets:
         telegram_file = await context.bot.get_file(file_id)
         file_bytes = bytes(await telegram_file.download_as_bytearray())
         filename = "broadcast-media"
         mime_type = "application/octet-stream"
-        for created in CreatedBot.query.filter_by(active=True, deleted=False).all():
-            token_value = decrypt_token(created.encrypted_token)
-            members = BotMember.query.filter_by(bot_id=created.id, verified=True).all()
-            for recipient in members:
+        for token_value, member_ids in bot_targets:
+            for recipient_id in member_ids:
                 try:
-                    requests.post(
+                    response = requests.post(
                         f"https://api.telegram.org/bot{token_value}/{media_method}",
-                        data={"chat_id": recipient.telegram_id, "caption": caption},
+                        data={"chat_id": recipient_id, "caption": caption},
                         files={media_field: (filename, file_bytes, mime_type)},
                         timeout=30,
-                    ).raise_for_status()
-                    sent += 1
+                    )
+                    if response.ok and response.json().get("ok"):
+                        sent += 1
+                    else:
+                        failed += 1
                 except requests.RequestException:
                     failed += 1
 
