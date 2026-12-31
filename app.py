@@ -1419,6 +1419,8 @@ def groq_generate_bot_config(project, prompt):
         return None, "invalid_generated_output"
     if not isinstance(generated, dict):
         return None, "invalid_generated_output"
+    if ai_request_is_restricted(json.dumps(generated, ensure_ascii=False)):
+        return None, "restricted_output"
     return generated, None
 
 
@@ -1526,6 +1528,8 @@ def groq_generate_website(project, prompt):
         return None, "invalid_generated_output"
     if not isinstance(generated, dict) or not str(generated.get("html", "")).strip():
         return None, "invalid_generated_output"
+    if ai_request_is_restricted(json.dumps(generated, ensure_ascii=False)):
+        return None, "restricted_output"
     return {
         "title": str(generated.get("title") or project.name)[:180],
         "html": str(generated.get("html", ""))[:1000000],
@@ -1628,6 +1632,8 @@ def build_ai_telegram_bot(user, project_id):
         generated, error_code = groq_generate_bot_config(project, prompt)
     except requests.RequestException:
         generated, error_code = None, "temporary_failure"
+    if error_code == "restricted_output":
+        return jsonify({"ok": False, "error": "The generated configuration did not pass BOT WORLD's safety checks. Please revise the project request."}), 422
     if error_code:
         create_or_queue_ai_job(user, project, prompt, job_type="bot_build")
         project.status = "queued"
@@ -1660,6 +1666,8 @@ def build_ai_website(user, project_id):
         generated, error_code = groq_generate_website(project, build_prompt)
     except requests.RequestException:
         generated, error_code = None, "temporary_failure"
+    if error_code == "restricted_output":
+        return jsonify({"ok": False, "error": "The generated website did not pass BOT WORLD's safety checks. Please revise the project request."}), 422
     if error_code:
         create_or_queue_ai_job(
             user,
