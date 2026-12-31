@@ -2822,8 +2822,14 @@ with app.app_context():
     db.create_all()
     user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
     if "premium_activated_at" not in user_columns:
-        db.session.execute(text('ALTER TABLE "user" ADD COLUMN premium_activated_at TIMESTAMP'))
-        db.session.commit()
+        try:
+            db.session.execute(text('ALTER TABLE "user" ADD COLUMN premium_activated_at TIMESTAMP'))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            refreshed_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
+            if "premium_activated_at" not in refreshed_columns:
+                raise
 
 
 if __name__ == "__main__":
