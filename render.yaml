@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: botworld
+    runtime: python
+    region: oregon
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -c "import app" && (BOTWORLD_SKIP_SCHEMA_INIT=1 python static/bot.py &) && (BOTWORLD_SKIP_SCHEMA_INIT=1 python worker.py &) && gunicorn app:app --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FERNET_KEY
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
+      - key: GROQ_VISION_MODEL
+        value: meta-llama/llama-4-scout-17b-16e-instruct
+      - key: GROQ_STT_MODEL
+        value: whisper-large-v3-turbo
+      - key: OWNER_TELEGRAM_ID
+        sync: false
+      - key: MINI_APP_URL
+        sync: false
+      - key: WEBHOOK_BASE_URL
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: DEFAULT_CURRENCY
+        value: NGN
+      - key: DEFAULT_WITHDRAWAL_MINIMUM
+        value: 0
+      - key: DEFAULT_WITHDRAWAL_MAXIMUM
+        value: 0
+      - key: SUPPORT_USERNAME
+        value: Elior_plus
