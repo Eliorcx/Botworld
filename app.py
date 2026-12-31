@@ -741,6 +741,33 @@ def created_bot_api(bot, method, payload=None):
     )
 
 
+
+def created_bot_owner_panel():
+    return {"inline_keyboard": [
+        [{"text": "💰 Balance", "callback_data": "created_admin:balance"}],
+        [{"text": "⚙️ Earning Settings", "callback_data": "created_admin:earning"}],
+        [{"text": "💸 Withdrawal Settings", "callback_data": "created_admin:withdrawal"}],
+        [{"text": "📢 Channel Settings", "callback_data": "created_admin:channels"}],
+        [{"text": "🛡 Admin Management", "callback_data": "created_admin:admins"}],
+        [{"text": "🔧 Configuration", "callback_data": "created_admin:configuration"}],
+        [{"text": "📋 Tasks Settings", "callback_data": "created_admin:tasks"}],
+        [{"text": "📊 Statistics", "callback_data": "created_admin:statistics"}],
+        [{"text": "📣 Broadcast", "callback_data": "created_admin:broadcast"}],
+        [{"text": "🟢 Status Settings", "callback_data": "created_admin:status"}],
+    ]}
+
+
+def created_bot_status_panel():
+    return {"inline_keyboard": [
+        [{"text": "▶️ Start Bot", "callback_data": "created_admin:start"}],
+        [{"text": "⏹ Stop Bot", "callback_data": "created_admin:stop"}],
+        [{"text": "🧹 Clear All History", "callback_data": "created_admin:clear"}],
+        [{"text": "🔐 Turn On Verification", "callback_data": "created_admin:verify_on"}],
+        [{"text": "🔓 Turn Off Verification", "callback_data": "created_admin:verify_off"}],
+        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+    ]}
+
+
 def created_bot_menu():
     return {
         "keyboard": [
@@ -782,6 +809,65 @@ def created_bot_webhook(bot_id):
             data = callback.get("data", "")
             actor = callback.get("from", {})
             chat_id = (callback.get("message") or {}).get("chat", {}).get("id")
+            if data.startswith("created_admin:"):
+                action = data.split(":", 1)[1]
+                if int(actor.get("id", 0)) != int(bot.owner.telegram_id):
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Owner access only.", "show_alert": True})
+                    return jsonify({"ok": True})
+                config.settings = dict(config.settings or {})
+                settings = config.settings
+                if action == "home":
+                    created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL", created_bot_owner_panel())
+                elif action == "status":
+                    created_bot_send(bot, chat_id, "📊 STATUS SETTINGS", created_bot_status_panel())
+                elif action == "start":
+                    settings["paused"] = False
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Bot started. The webhook is active.")
+                elif action == "stop":
+                    settings["paused"] = True
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Bot stopped for users. The owner can still open /admin to start it again.")
+                elif action == "clear":
+                    created_bot_send(bot, chat_id, "Clear all history for this bot? This resets its users and settings, but keeps the connected bot token.", {"inline_keyboard": [
+                        [{"text": "Yes, clear all history", "callback_data": "created_admin:clear_yes"}],
+                        [{"text": "No, go back", "callback_data": "created_admin:status"}],
+                    ]})
+                elif action == "clear_yes":
+                    BotMember.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotAdmin.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    config.settings = {}
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "All history for this bot has been cleared. The bot remains connected.")
+                elif action == "verify_on":
+                    settings["device_verification"] = True
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Verification is marked ON. Device-level enforcement requires the Telegram Mini App device registration flow, which is being integrated separately.")
+                elif action == "verify_off":
+                    settings["device_verification"] = False
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Verification is OFF for new registrations.")
+                elif action == "balance":
+                    count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
+                    created_bot_send(bot, chat_id, f"💰 BALANCE OVERVIEW\n\nRegistered users: {count}\nBot owner: {bot.owner.special_id}")
+                elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "tasks", "statistics", "broadcast"):
+                    labels = {
+                        "earning": "EARNING SETTINGS",
+                        "withdrawal": "WITHDRAWAL SETTINGS",
+                        "channels": "CHANNEL SETTINGS",
+                        "admins": "ADMIN MANAGEMENT",
+                        "configuration": "CONFIGURATION",
+                        "tasks": "TASKS SETTINGS",
+                        "statistics": "STATISTICS",
+                        "broadcast": "BROADCAST",
+                    }
+                    created_bot_send(bot, chat_id, f"⚙️ {labels[action]}\n\nThis section is being connected to its saved settings workflow.")
+                telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id})
+                return jsonify({"ok": True})
             if data == "created_verify" and chat_id:
                 member = telegram_request(
                     "getChatMember",
@@ -809,6 +895,12 @@ def created_bot_webhook(bot_id):
             chat_id = chat.get("id")
             text_value = (message.get("text") or "").strip()
             if chat.get("type") != "private" or not actor.get("id"):
+                return jsonify({"ok": True})
+            config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+            current_settings = config.settings if config and isinstance(config.settings, dict) else {}
+            is_owner = int(actor["id"]) == int(bot.owner.telegram_id)
+            if current_settings.get("paused") and not is_owner and not text_value.startswith("/start"):
+                created_bot_send(bot, chat_id, "This bot is currently stopped by its owner.")
                 return jsonify({"ok": True})
             if text_value.startswith("/start"):
                 member_status = telegram_request(
@@ -839,7 +931,7 @@ def created_bot_webhook(bot_id):
                 if int(actor["id"]) != int(bot.owner.telegram_id):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner.")
                 else:
-                    created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL\n\nAvailable sections: Balance, Earning Settings, Withdrawal Settings, Channel Settings, Admin Management, Configuration, Status Settings.")
+                    created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL", created_bot_owner_panel())
             elif text_value == "👤 Account":
                 person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
                 if not person:
