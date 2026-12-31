@@ -412,6 +412,11 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not created:
                 await query.answer("Bot not found.", show_alert=True)
                 return
+            if not user.is_premium and not created.active:
+                active_count = CreatedBot.query.filter_by(owner_id=user.id, active=True, deleted=False).count()
+                if active_count >= 6:
+                    await query.answer("Your Free plan allows six active bots. Upgrade to Premium to start more.", show_alert=True)
+                    return
             try:
                 started = configure_created_bot_webhook(created, decrypt_token(created.encrypted_token))
             except Exception:
