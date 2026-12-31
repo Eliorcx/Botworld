@@ -328,7 +328,10 @@ def enforce_user_plan(user):
             for bot_id in overflow_row.value:
                 bot = CreatedBot.query.filter_by(id=int(bot_id), owner_id=user.id, deleted=False).first()
                 if bot:
-                    bot.active = True
+                    try:
+                        configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
+                    except Exception:
+                        bot.active = False
             db.session.delete(overflow_row)
             db.session.commit()
         return
@@ -337,6 +340,10 @@ def enforce_user_plan(user):
         return
     overflow = active_bots[6:]
     for bot in overflow:
+        try:
+            telegram_request("deleteWebhook", token=decrypt_token(bot.encrypted_token), payload={"drop_pending_updates": False})
+        except Exception:
+            pass
         bot.active = False
     if overflow_row:
         overflow_row.value = [bot.id for bot in overflow]
