@@ -971,6 +971,19 @@ def created_bot_webhook(bot_id):
                 created_bot_send(bot, chat_id, f"{task.success_message}\nReward added: {task.reward}")
                 telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task completed."})
                 return jsonify({"ok": True})
+            if data.startswith("channel_remove:"):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
+                    return jsonify({"ok": True})
+                _, key, channel = data.split(":", 2)
+                if key not in ("required_channels", "payment_channels"):
+                    return jsonify({"ok": True})
+                settings = dict(config.settings or {})
+                channels = settings.get(key, [])
+                settings[key] = [item for item in channels if item != channel]
+                config.settings = settings
+                db.session.commit()
+                created_bot_send(bot, chat_id, "Channel removed.", {"inline_keyboard": [[{"text": "Back to Channel Settings", "callback_data": "created_admin:channels"}]]})
+                return jsonify({"ok": True})
             if data.startswith("withdrawal_approve:") or data.startswith("withdrawal_reject:"):
                 if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
@@ -1156,6 +1169,27 @@ def created_bot_webhook(bot_id):
                                 [{"text": "Approve", "callback_data": f"withdrawal_approve:{item.id}"}],
                                 [{"text": "Reject", "callback_data": f"withdrawal_reject:{item.id}"}],
                             ]})
+                elif action == "channels":
+                    created_bot_send(bot, chat_id, "📢 CHANNEL SETTINGS", {"inline_keyboard": [
+                        [{"text": "➕ Add Required-Join Channel", "callback_data": "created_admin:channel_add_required"}],
+                        [{"text": "📂 View Required Channels", "callback_data": "created_admin:channel_list_required"}],
+                        [{"text": "➕ Add Payment Channel", "callback_data": "created_admin:channel_add_payment"}],
+                        [{"text": "📂 View Payment Channels", "callback_data": "created_admin:channel_list_payment"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action in ("channel_add_required", "channel_add_payment"):
+                    settings["admin_state"] = {"type": "channel_add", "kind": "required" if action.endswith("required") else "payment"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the public channel username (for example @channelname) or its t.me link. The bot must be an administrator in that channel.")
+                elif action in ("channel_list_required", "channel_list_payment"):
+                    key = "required_channels" if action.endswith("required") else "payment_channels"
+                    channels = settings.get(key, [])
+                    if not channels:
+                        created_bot_send(bot, chat_id, "No channels have been added.", {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:channels"}]]})
+                    else:
+                        for channel in channels:
+                            created_bot_send(bot, chat_id, channel, {"inline_keyboard": [[{"text": "🗑 Remove", "callback_data": f"channel_remove:{key}:{channel}"}]]})
                 elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "statistics", "broadcast"):
                     labels = {
                         "earning": "EARNING SETTINGS",
@@ -1216,6 +1250,30 @@ def created_bot_webhook(bot_id):
             if admin_state:
                 step = admin_state.get("step")
                 state_data = admin_state.setdefault("data", {})
+                if admin_state.get("type") == "channel_add":
+                    channel_value = text_value.strip()
+                    if channel_value.startswith("https://t.me/"):
+                        channel_value = "@" + channel_value.rsplit("/", 1)[-1].split("?", 1)[0]
+                    if not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", channel_value):
+                        created_bot_send(bot, chat_id, "Send a public channel username such as @channelname or a valid t.me link.")
+                        return jsonify({"ok": True})
+                    try:
+                        bot_status = created_bot_api(bot, "getChatMember", {"chat_id": channel_value, "user_id": bot.bot_id})
+                    except Exception:
+                        bot_status = {}
+                    if bot_status.get("status") not in ("administrator", "creator"):
+                        created_bot_send(bot, chat_id, "The bot is not an administrator in that channel. Add it as an admin first.")
+                        return jsonify({"ok": True})
+                    key = "required_channels" if admin_state.get("kind") == "required" else "payment_channels"
+                    channels = current_settings.get(key, [])
+                    if channel_value not in channels:
+                        channels.append(channel_value)
+                    current_settings[key] = channels
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, f"Channel {channel_value} added successfully.")
+                    return jsonify({"ok": True})
                 if admin_state.get("type") == "admin_add":
                     try:
                         target_id = int(text_value)
