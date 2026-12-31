@@ -2801,14 +2801,23 @@ def created_bot_webhook(bot_id):
                     return jsonify({"ok": True})
                 if admin_state.get("type") == "task_add":
                     if step == "title":
+                        if ai_request_is_restricted(text_value):
+                            created_bot_send(bot, chat_id, "That task cannot be added.")
+                            return jsonify({"ok": True})
                         state_data["title"] = text_value[:150]
                         admin_state["step"] = "description"
                         created_bot_send(bot, chat_id, "Send the task description.")
                     elif step == "description":
+                        if ai_request_is_restricted(text_value):
+                            created_bot_send(bot, chat_id, "That task cannot be added.")
+                            return jsonify({"ok": True})
                         state_data["description"] = text_value[:2000]
                         admin_state["step"] = "link"
                         created_bot_send(bot, chat_id, "Send the task link (Telegram channel links are supported).")
                     elif step == "link":
+                        if ai_request_is_restricted(text_value):
+                            created_bot_send(bot, chat_id, "That task link cannot be added.")
+                            return jsonify({"ok": True})
                         state_data["link"] = text_value[:1000]
                         admin_state["step"] = "reward"
                         created_bot_send(bot, chat_id, "Send the reward amount. Use 0 for a non-reward task.")
