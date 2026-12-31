@@ -2158,6 +2158,21 @@ def created_bot_webhook(bot_id):
                     db.session.commit()
                 created_bot_send(bot, chat_id, "Gift code deactivated.")
                 return jsonify({"ok": True})
+            if data.startswith("channel_remove_index:"):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
+                    return jsonify({"ok": True})
+                _, key, index_text = data.split(":", 2)
+                if key not in ("required_channels", "payment_channels", "whatsapp_channels"):
+                    return jsonify({"ok": True})
+                channels = list(settings.get(key, []))
+                index = int(index_text)
+                if 0 <= index < len(channels):
+                    channels.pop(index)
+                    settings[key] = channels
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Channel removed.")
+                return jsonify({"ok": True})
             if data.startswith("channel_remove:"):
                 if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
@@ -2409,8 +2424,8 @@ def created_bot_webhook(bot_id):
                     if not channels:
                         created_bot_send(bot, chat_id, "No channels have been added.", {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:channels"}]]})
                     else:
-                        for channel in channels:
-                            created_bot_send(bot, chat_id, channel, {"inline_keyboard": [[{"text": "🗑 Remove", "callback_data": f"channel_remove:{key}:{channel}"}]]})
+                        for channel_index, channel in enumerate(channels):
+                            created_bot_send(bot, chat_id, channel, {"inline_keyboard": [[{"text": "🗑 Remove", "callback_data": f"channel_remove_index:{key}:{channel_index}"}]]})
                 elif action == "photo_settings":
                     created_bot_send(bot, chat_id, "🖼 PHOTO SETTINGS", {"inline_keyboard": [
                         [{"text": "Set Welcome Photo", "callback_data": "created_admin:photo_set_welcome"}],
