@@ -491,10 +491,11 @@ def connect_bot(user):
     ))
 
     db.session.commit()
+    runtime_active = configure_created_bot_webhook(bot, token)
 
     return jsonify({
         "ok": True,
-        "message": "Bot connected successfully.",
+        "message": "Bot connected and started." if runtime_active else "Token validated and stored. Add WEBHOOK_BASE_URL to activate the bot runtime.",
         "bot": bot_to_dict(bot)
     })
 
@@ -715,6 +716,7 @@ def configure_created_bot_webhook(bot, token):
     secret = settings.get("webhook_secret") or secrets.token_urlsafe(32)
     settings["webhook_secret"] = secret
     config.settings = settings
+    bot.active = False
     db.session.commit()
     telegram_request(
         "setWebhook",
