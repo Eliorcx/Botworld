@@ -64,6 +64,7 @@ class User(db.Model):
     special_id = db.Column(db.String(8), unique=True, nullable=False)
     username = db.Column(db.String(100))
     first_name = db.Column(db.String(150))
+    banned = db.Column(db.Boolean, default=False, nullable=False)
     premium_until = db.Column(db.DateTime(timezone=True))
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -91,6 +92,7 @@ class CreatedBot(db.Model):
     owner_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     active = db.Column(db.Boolean, default=True)
     deleted = db.Column(db.Boolean, default=False)
+    was_active_before_ban = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
@@ -313,7 +315,7 @@ def bot_to_dict(bot):
 
 @app.get("/")
 def home():
-    return send_from_directory("static", "index.html")
+    return "BOT WORLD Creator Bot is running. Open the Telegram bot to continue.", 200
 
 
 @app.get("/health")
@@ -327,7 +329,7 @@ def status():
         "ok": True,
         "service": "Botworld",
         "database": "configured",
-        "mini_app": bool(MINI_APP_URL)
+        "mini_app": False
     })
 
 
@@ -643,6 +645,26 @@ def owner_reply(user, message_id):
 
 with app.app_context():
     db.create_all()
+
+    # Safe additive migrations for databases created by earlier BOT WORLD versions.
+    from sqlalchemy import inspect
+    inspector = inspect(db.engine)
+    migrations = {
+        "user": {
+            "banned": "BOOLEAN NOT NULL DEFAULT FALSE"
+        },
+        "created_bot": {
+            "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
+        }
+    }
+    for table_name, columns in migrations.items():
+        existing = {column["name"] for column in inspector.get_columns(table_name)}
+        for column_name, sql_type in columns.items():
+            if column_name not in existing:
+                with db.engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {sql_type}"
+                    )
 
 
 if __name__ == "__main__":
