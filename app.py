@@ -369,14 +369,21 @@ def telegram_request(method, token=None, payload=None):
     if not token:
         raise RuntimeError("Telegram bot token is not configured.")
 
-    response = requests.post(
-        f"https://api.telegram.org/bot{token}/{method}",
-        json=payload or {},
-        timeout=20
-    )
+    try:
+        response = requests.post(
+            f"https://api.telegram.org/bot{token}/{method}",
+            json=payload or {},
+            timeout=20
+        )
+    except requests.RequestException:
+        raise RuntimeError(f"Telegram request failed during {method}.") from None
 
-    response.raise_for_status()
-    data = response.json()
+    if response.status_code >= 400:
+        raise RuntimeError(f"Telegram returned HTTP {response.status_code} during {method}.")
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError(f"Telegram returned an unreadable response during {method}.") from None
 
     if not data.get("ok"):
         raise ValueError(data.get("description", "Telegram request failed."))
