@@ -2889,18 +2889,19 @@ def created_bot_webhook(bot_id):
 # DATABASE INITIALIZATION
 # --------------------------------------------------
 
-with app.app_context():
-    db.create_all()
-    user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
-    if "premium_activated_at" not in user_columns:
-        try:
-            db.session.execute(text('ALTER TABLE "user" ADD COLUMN premium_activated_at TIMESTAMP'))
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            refreshed_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
-            if "premium_activated_at" not in refreshed_columns:
-                raise
+if os.getenv("BOTWORLD_SKIP_SCHEMA_INIT") != "1":
+    with app.app_context():
+        db.create_all()
+        user_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
+        if "premium_activated_at" not in user_columns:
+            try:
+                db.session.execute(text('ALTER TABLE "user" ADD COLUMN premium_activated_at TIMESTAMP'))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                refreshed_columns = {column["name"] for column in inspect(db.engine).get_columns("user")}
+                if "premium_activated_at" not in refreshed_columns:
+                    raise
 
 
 if __name__ == "__main__":
