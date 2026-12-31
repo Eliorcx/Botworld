@@ -225,6 +225,9 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
       <button class="secondary" onclick="continueCurrentAIProject()">Continue</button>
       <button class="primary" onclick="buildAIWebsite()">Build &amp; Publish Website</button>
     </div>
+    <div id="aiWebsiteBuild" class="hidden">
+      <button class="primary" onclick="buildAIWebsite()">Build &amp; Publish Website</button>
+    </div>
   </div>
 </section>
 
@@ -774,6 +777,12 @@ async function loadCurrentAIProject() {
     if (connectBox) connectBox.classList.toggle("hidden", !["telegram_bot", "mini_app"].includes(data.project.project_type));
     const botBuildBox = document.getElementById("aiBotBuild");
     if (botBuildBox) botBuildBox.classList.toggle("hidden", data.project.project_type !== "telegram_bot" || !data.project.bot_id);
+    const websiteBuildBox = document.getElementById("aiWebsiteBuild");
+    if (websiteBuildBox) {
+      websiteBuildBox.classList.toggle("hidden", !["website", "mini_app"].includes(data.project.project_type));
+      const buildButton = websiteBuildBox.querySelector("button");
+      if (buildButton) buildButton.textContent = data.project.project_type === "mini_app" ? "Build & Publish Mini App" : "Build & Publish Website";
+    }
     box.innerHTML = "";
     data.messages.forEach(function(item) {
       const message = document.createElement("div");
@@ -937,6 +946,7 @@ async function buildAIWebsite() {
       result.textContent = data.message;
     } else {
       result.innerHTML = "Published: <a target='_blank' rel='noopener' href='" + safe(data.url) + "'>" + safe(data.url) + "</a>";
+      if (data.miniapp_button_configured === false) result.innerHTML += "<p class='muted'>The Mini App is live. Telegram's menu button needs manual BotFather domain setup.</p>";
     }
     await loadCurrentAIProject();
     loadProjectHistory();
