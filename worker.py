@@ -62,11 +62,19 @@ def process_ai_queue(batch_size=5):
                 else:
                     url = publish_generated_website(project, job.user_id, generated, base_url)
                     answer = "Your website has been published: " + url
-                    db.session.add(AIProjectMessage(
-                        project_id=project.id,
-                        role="assistant",
-                        content=answer,
-                    ))
+                    placeholder = AIProjectMessage.query.filter(
+                        AIProjectMessage.project_id == project.id,
+                        AIProjectMessage.role == "assistant",
+                        AIProjectMessage.content.like("Your request has been saved.%"),
+                    ).order_by(AIProjectMessage.created_at.asc()).first()
+                    if placeholder:
+                        placeholder.content = answer
+                    else:
+                        db.session.add(AIProjectMessage(
+                            project_id=project.id,
+                            role="assistant",
+                            content=answer,
+                        ))
                     job.status = "completed"
                     job.last_error_code = None
                     project.updated_at = utcnow()
