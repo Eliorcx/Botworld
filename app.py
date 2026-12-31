@@ -2044,7 +2044,7 @@ def created_bot_webhook(bot_id):
                 if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
                 _, key, channel = data.split(":", 2)
-                if key not in ("required_channels", "payment_channels"):
+                if key not in ("required_channels", "payment_channels", "whatsapp_channels"):
                     return jsonify({"ok": True})
                 settings = dict(config.settings or {})
                 channels = settings.get(key, [])
@@ -2270,15 +2270,22 @@ def created_bot_webhook(bot_id):
                         [{"text": "📂 View Required Channels", "callback_data": "created_admin:channel_list_required"}],
                         [{"text": "➕ Add Payment Channel", "callback_data": "created_admin:channel_add_payment"}],
                         [{"text": "📂 View Payment Channels", "callback_data": "created_admin:channel_list_payment"}],
+                        [{"text": "➕ Add WhatsApp Channel", "callback_data": "created_admin:channel_add_whatsapp"}],
+                        [{"text": "📂 View WhatsApp Channels", "callback_data": "created_admin:channel_list_whatsapp"}],
                         [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
                     ]})
+                elif action == "channel_add_whatsapp":
+                    settings["admin_state"] = {"type": "whatsapp_channel_add"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the WhatsApp channel or invite link beginning with https://whatsapp.com/channel/ or https://chat.whatsapp.com/.")
                 elif action in ("channel_add_required", "channel_add_payment"):
                     settings["admin_state"] = {"type": "channel_add", "kind": "required" if action.endswith("required") else "payment"}
                     config.settings = settings
                     db.session.commit()
                     created_bot_send(bot, chat_id, "Send the public channel username (for example @channelname) or its t.me link. The bot must be an administrator in that channel.")
-                elif action in ("channel_list_required", "channel_list_payment"):
-                    key = "required_channels" if action.endswith("required") else "payment_channels"
+                elif action in ("channel_list_required", "channel_list_payment", "channel_list_whatsapp"):
+                    key = "required_channels" if action.endswith("required") else "whatsapp_channels" if action.endswith("whatsapp") else "payment_channels"
                     channels = settings.get(key, [])
                     if not channels:
                         created_bot_send(bot, chat_id, "No channels have been added.", {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "created_admin:channels"}]]})
@@ -2435,6 +2442,20 @@ def created_bot_webhook(bot_id):
                         return jsonify({"ok": True})
                     config.settings = current_settings
                     db.session.commit()
+                    return jsonify({"ok": True})
+                if admin_state.get("type") == "whatsapp_channel_add":
+                    link = text_value.strip()
+                    if not (link.startswith("https://whatsapp.com/channel/") or link.startswith("https://chat.whatsapp.com/")):
+                        created_bot_send(bot, chat_id, "Send a valid WhatsApp channel or invite link.")
+                        return jsonify({"ok": True})
+                    channels = current_settings.get("whatsapp_channels", [])
+                    if link not in channels:
+                        channels.append(link)
+                    current_settings["whatsapp_channels"] = channels[:20]
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "WhatsApp channel link saved.")
                     return jsonify({"ok": True})
                 if admin_state.get("type") == "channel_add":
                     channel_value = text_value.strip()
