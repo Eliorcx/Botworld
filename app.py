@@ -281,6 +281,14 @@ def require_user(function):
                 "error": "Telegram authentication failed."
             }), 401
 
+        # Mini App access is deliberately restricted server-side while the
+        # platform owner is testing the unreleased workspace.
+        if not is_owner(user):
+            return jsonify({
+                "ok": False,
+                "error": "Coming Soon! The BOT WORLD Mini App has not been released yet."
+            }), 403
+
         return function(user, *args, **kwargs)
 
     return wrapper
