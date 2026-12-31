@@ -848,6 +848,12 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text("Bot Not Found.")
                     return
                 if action == "start_bot":
+                    bot_owner = db.session.get(User, bot.owner_id)
+                    if bot_owner and not bot_owner.is_premium and not bot.active:
+                        active_count = CreatedBot.query.filter_by(owner_id=bot_owner.id, active=True, deleted=False).count()
+                        if active_count >= 6:
+                            await update.message.reply_text("The Free plan allows six active bots. The owner must upgrade to Premium before starting another bot.")
+                            return
                     try:
                         runtime_active = configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
                     except Exception:
