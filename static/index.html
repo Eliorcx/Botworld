@@ -148,6 +148,8 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
   <button class="back" onclick="showPage('dashboard')">← Back to Dashboard</button>
   <div class="hero"><h1>Account Support</h1><p class="muted">Send a message to Botworld Support.</p></div>
   <div class="card">
+    <h3>Conversation</h3>
+    <div id="supportHistory" class="muted">Loading conversation...</div>
     <label>Your message</label>
     <textarea id="supportMessage" placeholder="How can we help?"></textarea>
     <button class="primary" onclick="sendSupport()">Send Message</button>
@@ -218,6 +220,7 @@ function showPage(page) {
 
   if (page === "mybots") loadBots();
   if (page === "account") loadAccount();
+  if (page === "support") loadSupport();
 }
 
 async function api(path, options = {}) {
@@ -434,6 +437,34 @@ async function searchBot() {
   }
 }
 
+async function loadSupport() {
+  const box = document.getElementById("supportHistory");
+  if (!box) return;
+  box.textContent = "Loading conversation...";
+  try {
+    const data = await api("/api/support");
+    box.innerHTML = "";
+    if (!data.messages.length) {
+      box.textContent = "No messages yet. Send a message to start your support conversation.";
+      return;
+    }
+    data.messages.forEach(item => {
+      const message = document.createElement("div");
+      message.className = "message";
+      message.textContent = "You: " + item.message + " · " + new Date(item.created_at).toLocaleString();
+      box.append(message);
+      if (item.reply) {
+        const reply = document.createElement("div");
+        reply.className = "message";
+        reply.textContent = "BOT WORLD Support: " + item.reply;
+        box.append(reply);
+      }
+    });
+  } catch (error) {
+    box.textContent = error.message;
+  }
+}
+
 async function sendSupport() {
   const input = document.getElementById("supportMessage");
   const message = input.value.trim();
@@ -451,6 +482,7 @@ async function sendSupport() {
 
     input.value = "";
     toast("Your support message has been sent.");
+    loadSupport();
   } catch (error) {
     toast(error.message);
   }
