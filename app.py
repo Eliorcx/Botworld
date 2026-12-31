@@ -1014,6 +1014,15 @@ def created_bot_webhook(bot_id):
             data = callback.get("data", "")
             actor = callback.get("from", {})
             chat_id = (callback.get("message") or {}).get("chat", {}).get("id")
+            if data.startswith("created_support_reply:"):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
+                    return jsonify({"ok": True})
+                target_id = int(data.split(":", 1)[1])
+                config.settings = dict(config.settings or {})
+                config.settings["admin_state"] = {"type": "support_reply", "target_id": target_id}
+                db.session.commit()
+                created_bot_send(bot, chat_id, f"Send the reply to Telegram user {target_id}.")
+                return jsonify({"ok": True})
             if data.startswith("task_done:"):
                 try:
                     task_id = int(data.split(":", 1)[1])
@@ -1355,6 +1364,17 @@ def created_bot_webhook(bot_id):
                     db.session.commit()
                     created_bot_send(bot, chat_id, f"Channel {channel_value} added successfully.")
                     return jsonify({"ok": True})
+                if admin_state.get("type") == "support_reply":
+                    target_id = int(admin_state.get("target_id", 0))
+                    try:
+                        created_bot_send(bot, target_id, "💬 MESSAGE FROM BOT OWNER\n\n" + text_value[:3500])
+                        created_bot_send(bot, chat_id, "Reply sent.")
+                    except Exception:
+                        created_bot_send(bot, chat_id, "The reply could not be delivered. The user may have blocked the bot.")
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    return jsonify({"ok": True})
                 if admin_state.get("type") == "admin_add":
                     try:
                         target_id = int(text_value)
@@ -1572,7 +1592,7 @@ def created_bot_webhook(bot_id):
                     db.session.commit()
                     created_bot_send(bot, chat_id, "Your support message has been sent to the bot owner.")
                     try:
-                        created_bot_send(bot, bot.owner.telegram_id, f"💬 Support from @{actor.get('username') or actor['id']}\n\n{text_value[:3500]}")
+                        created_bot_send(bot, bot.owner.telegram_id, f"💬 Support from @{actor.get('username') or actor['id']}\n\n{text_value[:3500]}", {"inline_keyboard": [[{"text": "Reply", "callback_data": f"created_support_reply:{actor['id']}"}]]})
                     except Exception:
                         pass
                 elif mode == "withdraw_amount":
