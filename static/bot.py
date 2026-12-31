@@ -1,6 +1,6 @@
 import os
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -144,14 +144,43 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_main_menu(update.message, user)
 
 
+def owner_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⭐ Activate Premium", callback_data="owner_premium_on")],
+        [InlineKeyboardButton("⛔ Disable Premium", callback_data="owner_premium_off")],
+        [InlineKeyboardButton("🚫 Ban User", callback_data="owner_ban")],
+        [InlineKeyboardButton("✅ Unban User", callback_data="owner_unban")],
+        [InlineKeyboardButton("🔎 Search User", callback_data="owner_search")],
+        [InlineKeyboardButton("▶️ Start Bot", callback_data="owner_start_bot")],
+        [InlineKeyboardButton("⏹ Stop Bot", callback_data="owner_stop_bot")],
+        [InlineKeyboardButton("🛠 Mini App Testing", callback_data="owner_miniapp")],
+    ])
+
+
+def platform_owner(user_id):
+    return bool(OWNER_ID) and str(user_id) == str(OWNER_ID)
+
+
+def setting_value(key, default=None):
+    row = AppSetting.query.filter_by(key=key).first()
+    return row.value if row else default
+
+
+def save_setting(key, value):
+    row = AppSetting.query.filter_by(key=key).first()
+    if row:
+        row.value = value
+    else:
+        db.session.add(AppSetting(key=key, value=value))
+    db.session.commit()
+
+
 async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    telegram_id = str(update.effective_user.id)
-    if telegram_id == OWNER_ID:
-        markup = mini_app_button()
+    if platform_owner(update.effective_user.id):
         await update.message.reply_text(
             "👑 BOT WORLD PLATFORM OWNER PANEL\n\n"
-            "Owner-only Mini App testing access.",
-            reply_markup=markup,
+            "Manage creator accounts, Premium access and connected bots.",
+            reply_markup=owner_menu(),
         )
         return
     await update.message.reply_text(
@@ -162,6 +191,32 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data.startswith("owner_"):
+        if not platform_owner(query.from_user.id):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        await query.answer()
+        action = query.data[len("owner_"):]
+        if action == "miniapp":
+            await query.message.reply_text("Owner-only Mini App testing:", reply_markup=mini_app_button())
+            return
+        prompts = {
+            "premium_on": "Send Special User ID and duration, e.g. BW123456 7d. Units: m, h, d, w, mo.",
+            "premium_off": "Send the user's Special User ID.",
+            "ban": "Send the user's Special User ID to ban.",
+            "unban": "Send the user's Special User ID to unban.",
+            "search": "Send username, Telegram ID or Special User ID.",
+            "start_bot": "Send bot username or numeric bot ID.",
+            "stop_bot": "Send bot username or numeric bot ID.",
+        }
+        context.user_data["owner_action"] = action
+        await query.message.reply_text(prompts.get(action, "Unknown action."))
+        return
+    if query.data == "appeal":
+        await query.answer()
+        context.user_data["awaiting_appeal"] = True
+        await query.message.reply_text("Please describe your appeal in one message.")
+        return
     await query.answer()
     with app.app_context():
         user = get_or_create_user(query.from_user)
@@ -173,8 +228,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 return
             await query.edit_message_text(
-                f"👋 Welcome to BOT WORLD, {user.first_name}!\n\n"
-                "Choose an option below:",
+                f"👋 Welcome to BOT WORLD, {user.first_name}!\n\nChoose an option below:",
                 reply_markup=main_menu(),
             )
         elif query.data == "account":
@@ -187,19 +241,13 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             expiry_text = expiry.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if expiry else "Not active"
             await query.edit_message_text(
                 "👤 MY ACCOUNT\n\n"
-                f"Special User ID: {user.special_id}\n"
-                f"Telegram ID: {user.telegram_id}\n"
-                f"Active Bots: {active}\n"
-                f"Deleted Bots: {deleted}\n"
-                f"Account Plan: {plan}\n"
-                f"Premium Expiry: {expiry_text}",
+                f"Special User ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n"
+                f"Active Bots: {active}\nDeleted Bots: {deleted}\nAccount Plan: {plan}\nPremium Expiry: {expiry_text}",
             )
         elif query.data == "create":
             await query.edit_message_text(
-                "🤖 CREATE BOT\n\n"
-                "1. Open @BotFather and create your Telegram bot.\n"
-                "2. Copy the API token BotFather gives you.\n"
-                "3. Tap Connect Your Bot Token and send the token here.\n\n"
+                "🤖 CREATE BOT\n\n1. Open @BotFather and create your Telegram bot.\n"
+                "2. Copy the API token BotFather gives you.\n3. Tap Connect Your Bot Token and send the token here.\n\n"
                 "Free accounts can have up to 6 active bots. Premium accounts have no platform limit.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🤖 Open @BotFather", url="https://t.me/BotFather")],
@@ -209,50 +257,39 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         elif query.data == "connect_token":
             context.user_data["awaiting_bot_token"] = True
-            await query.message.reply_text(
-                "🔐 Send your BotFather API token in this private chat. "
-                "It will be validated and stored encrypted. Never send it in a group."
-            )
+            await query.message.reply_text("🔐 Send your BotFather API token in this private chat. It will be validated and stored encrypted. Never send it in a group.")
         elif query.data == "mybots":
             bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all()
             if not bots:
                 text = "📂 You have not connected any bots yet."
             else:
-                text = "📂 YOUR BOTS\n\n" + "\n\n".join(
-                    f"{b.name} (@{b.username})\nStatus: {'Active' if b.active else 'Stopped'}"
-                    for b in bots
-                )
+                text = "📂 YOUR BOTS\n\n" + "\n\n".join(f"{b.name} (@{b.username})\nStatus: {'Active' if b.active else 'Stopped'}" for b in bots)
             await query.edit_message_text(text, reply_markup=main_menu())
         elif query.data == "premium":
             await query.edit_message_text(
-                "⭐ BOT WORLD PREMIUM\n\n"
-                "• Unlimited bot creation\n"
-                "• No watermark\n"
-                "• Customizable statistics\n"
-                "• No channel restrictions\n"
-                "• More premium features\n\n"
+                "⭐ BOT WORLD PREMIUM\n\n• Unlimited bot creation\n• No watermark\n"
+                "• Customizable statistics\n• No channel restrictions\n• More premium features\n\n"
                 "Contact the platform owner for activation.",
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("💎 Get Premium Now", url="https://t.me/Elior_plus")
-                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("💎 Get Premium Now", url="https://t.me/Elior_plus")],
+                    [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+                ]),
             )
         elif query.data == "stats":
             total = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).count()
             active = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
             await query.edit_message_text(
-                "📊 YOUR STATISTICS\n\n"
-                f"Total Bots: {total}\nActive Bots: {active}\n"
+                f"📊 YOUR STATISTICS\n\nTotal Bots: {total}\nActive Bots: {active}\n"
                 f"Account Plan: {'Premium' if is_premium(user) else 'Free'}",
                 reply_markup=main_menu(),
             )
         elif query.data == "support":
             await query.edit_message_text(
-                "💬 SUPPORT\n\n"
-                "Send your support message through the BOT WORLD Mini App, "
-                "or contact the support owner.",
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("Contact Support", url=f"https://t.me/{SUPPORT_USERNAME}")
-                ], [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")]),
+                "💬 SUPPORT\n\nSend your support message through the BOT WORLD Mini App, or contact the support owner.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Contact Support", url="https://t.me/Elior_plus")],
+                    [InlineKeyboardButton("⬅️ Main Menu", callback_data="home")],
+                ]),
             )
         elif query.data == "promotion":
             await query.edit_message_text("📢 PROMOTION\n\nComing Soon!", reply_markup=main_menu())
@@ -261,6 +298,142 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.user_data.get("awaiting_appeal"):
+        context.user_data.pop("awaiting_appeal", None)
+        with app.app_context():
+            user = get_or_create_user(update.effective_user)
+            appeals = setting_value("botworld_appeals", [])
+            appeals.append({
+                "special_id": user.special_id,
+                "telegram_id": user.telegram_id,
+                "message": (update.message.text or "")[:4000],
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            save_setting("botworld_appeals", appeals[-500:])
+        await update.message.reply_text("Appeal submitted successfully.")
+        if OWNER_ID:
+            try:
+                await context.bot.send_message(
+                    chat_id=int(OWNER_ID),
+                    text=f"📩 New BOT WORLD appeal\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{(update.message.text or '')[:3500]}",
+                )
+            except TelegramError:
+                pass
+        return
+
+    action = context.user_data.get("owner_action")
+    if action:
+        if not platform_owner(update.effective_user.id):
+            context.user_data.pop("owner_action", None)
+            return
+        value = (update.message.text or "").strip()
+        context.user_data.pop("owner_action", None)
+        with app.app_context():
+            if action == "search":
+                user = User.query.filter(
+                    db.or_(
+                        User.special_id.ilike(value),
+                        User.username.ilike(value.lstrip("@")),
+                        User.telegram_id.cast(db.String) == value,
+                    )
+                ).first()
+                if not user:
+                    await update.message.reply_text("User Not Found.")
+                    return
+                total = CreatedBot.query.filter_by(owner_id=user.id).count()
+                active = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
+                await update.message.reply_text(
+                    f"🔎 USER FOUND\n\nSpecial User ID: {user.special_id}\n"
+                    f"Telegram ID: {user.telegram_id}\nUsername: @{user.username or 'Not set'}\n"
+                    f"Total Bots Created: {total}\nActive Bots: {active}\n"
+                    f"Plan: {'Premium' if is_premium(user) else 'Free'}"
+                )
+                return
+            if action in ("premium_on", "premium_off", "ban", "unban"):
+                parts = value.split()
+                user = User.query.filter_by(special_id=parts[0].upper()).first() if parts else None
+                if not user:
+                    await update.message.reply_text("User Not Found.")
+                    return
+                if action == "premium_on":
+                    import re
+                    if len(parts) != 2:
+                        await update.message.reply_text("Use: BW123456 7d.")
+                        return
+                    match = re.fullmatch(r"([1-9][0-9]*)(m|h|d|w|mo)", parts[1].lower())
+                    if not match:
+                        await update.message.reply_text("Invalid duration. Use 1m, 2m, 1h, 1d, 1w, 7d or 1mo.")
+                        return
+                    amount, unit = int(match.group(1)), match.group(2)
+                    delta = {
+                        "m": timedelta(minutes=amount),
+                        "h": timedelta(hours=amount),
+                        "d": timedelta(days=amount),
+                        "w": timedelta(weeks=amount),
+                        "mo": timedelta(days=30 * amount),
+                    }[unit]
+                    now = datetime.now(timezone.utc)
+                    user.premium_until = now + delta
+                    db.session.commit()
+                    await update.message.reply_text(
+                        f"Premium activated for {user.special_id}.\nActivated: {now:%Y-%m-%d %H:%M UTC}\nExpires: {user.premium_until:%Y-%m-%d %H:%M UTC}"
+                    )
+                    try:
+                        await context.bot.send_message(user.telegram_id, f"⭐ BOT WORLD Premium activated.\nActivated: {now:%Y-%m-%d %H:%M UTC}\nExpires: {user.premium_until:%Y-%m-%d %H:%M UTC}")
+                    except TelegramError:
+                        pass
+                    return
+                if action == "premium_off":
+                    user.premium_until = None
+                    db.session.commit()
+                    await update.message.reply_text("Premium disabled.")
+                    try:
+                        await context.bot.send_message(user.telegram_id, "Your BOT WORLD Premium membership has been disabled. Your account is now on the Free plan.")
+                    except TelegramError:
+                        pass
+                    return
+                banned = [int(item) for item in setting_value("botworld_banned_users", [])]
+                if action == "ban":
+                    if user.telegram_id not in banned:
+                        banned.append(user.telegram_id)
+                    for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
+                        bot.active = False
+                    save_setting("botworld_banned_users", banned)
+                    db.session.commit()
+                    await update.message.reply_text("User banned. All their connected bots have been stopped.")
+                    try:
+                        await context.bot.send_message(
+                            user.telegram_id,
+                            "Your account has been banned. All features have been stopped.",
+                            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Request an Appeal", callback_data="appeal")]]),
+                        )
+                    except TelegramError:
+                        pass
+                    return
+                banned = [item for item in banned if item != user.telegram_id]
+                save_setting("botworld_banned_users", banned)
+                await update.message.reply_text("User unbanned.")
+                try:
+                    await context.bot.send_message(user.telegram_id, "Your account has been unbanned. All features of BOT WORLD have been activated again.")
+                except TelegramError:
+                    pass
+                return
+            if action in ("start_bot", "stop_bot"):
+                bot = CreatedBot.query.filter(
+                    db.or_(
+                        CreatedBot.username.ilike(value.lstrip("@")),
+                        CreatedBot.bot_id.cast(db.String) == value,
+                    )
+                ).filter_by(deleted=False).first()
+                if not bot:
+                    await update.message.reply_text("Bot Not Found.")
+                    return
+                bot.active = action == "start_bot"
+                db.session.commit()
+                await update.message.reply_text(f"@{bot.username} is now {'started' if bot.active else 'stopped'}.")
+                return
+        return
+
     if not context.user_data.get("awaiting_bot_token"):
         return
     if update.effective_chat.type != "private":
@@ -280,19 +453,11 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user = get_or_create_user(update.effective_user)
             existing = CreatedBot.query.filter_by(bot_id=bot_id).first()
             if existing:
-                await update.message.reply_text(
-                    "This bot is already connected to a BOT WORLD account. "
-                    "If you believe this is an error, contact support."
-                )
+                await update.message.reply_text("This bot is already connected to a BOT WORLD account. If you believe this is an error, contact support.")
                 return
-            active_count = CreatedBot.query.filter_by(
-                owner_id=user.id, deleted=False, active=True
-            ).count()
+            active_count = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
             if not is_premium(user) and active_count >= 6:
-                await update.message.reply_text(
-                    "Your Free plan allows up to 6 active bots. "
-                    "Contact @Elior_plus for Premium information."
-                )
+                await update.message.reply_text("Your Free plan allows up to 6 active bots. Contact @Elior_plus for Premium information.")
                 return
             created = CreatedBot(
                 bot_id=bot_id,
@@ -317,10 +482,7 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     except Exception:
         logging.warning("Bot token connection failed for Telegram user %s; sensitive details suppressed.", update.effective_user.id)
-        await update.message.reply_text(
-            "I couldn't validate or connect that token. Please check it and try again. "
-            "The token was not saved."
-        )
+        await update.message.reply_text("I couldn't validate or connect that token. Please check it and try again. The token was not saved.")
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
