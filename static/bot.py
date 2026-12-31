@@ -131,6 +131,13 @@ async def show_main_menu(message, user):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with app.app_context():
         user = get_or_create_user(update.effective_user)
+        banned = [int(item) for item in setting_value("botworld_banned_users", [])]
+        if user.telegram_id in banned:
+            await update.message.reply_text(
+                "Your account has been banned. All features have been stopped.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Request an Appeal", callback_data="appeal")]]),
+            )
+            return
         count = start_count(update.effective_user.id)
         if count == 1:
             await update.message.reply_text(
@@ -220,6 +227,13 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     with app.app_context():
         user = get_or_create_user(query.from_user)
+        banned = [int(item) for item in setting_value("botworld_banned_users", [])]
+        if user.telegram_id in banned:
+            await query.message.reply_text(
+                "Your account has been banned. All features have been stopped.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Request an Appeal", callback_data="appeal")]]),
+            )
+            return
         if query.data == "verify_channels":
             if not await membership_ok(context, query.from_user.id):
                 await query.edit_message_text(
