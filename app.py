@@ -838,7 +838,7 @@ def created_bot_webhook(bot_id):
                 elif action == "clear_yes":
                     BotMember.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotAdmin.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
-                    config.settings = {}
+                    config.settings = {"webhook_secret": settings.get("webhook_secret")}
                     db.session.commit()
                     created_bot_send(bot, chat_id, "All history for this bot has been cleared. The bot remains connected.")
                 elif action == "verify_on":
