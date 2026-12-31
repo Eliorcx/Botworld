@@ -20,6 +20,7 @@ from app import (
     groq_transcribe_audio,
     AIProjectAttachment,
     publish_generated_website,
+    configure_miniapp_menu_button,
     MINI_APP_URL,
     utcnow,
 )
@@ -121,7 +122,10 @@ def process_ai_queue(batch_size=5):
                     error_code = "publish_url_missing"
                 else:
                     url = publish_generated_website(project, job.user_id, generated, base_url)
+                    menu_button_configured = configure_miniapp_menu_button(project, url)
                     answer = "Your website has been published: " + url
+                    if project.project_type == "mini_app" and menu_button_configured is False:
+                        answer += "\nThe Mini App is live, but Telegram's menu button was not configured. Check the bot's domain settings in BotFather and set the Web App URL manually."
                     placeholder = AIProjectMessage.query.filter(
                         AIProjectMessage.project_id == project.id,
                         AIProjectMessage.role == "assistant",
