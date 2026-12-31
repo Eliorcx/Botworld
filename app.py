@@ -1312,6 +1312,112 @@ def groq_transcribe_audio(attachment):
     return (transcript, None) if transcript else (None, "empty_transcript")
 
 
+def groq_generate_bot_config(project, prompt):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None, "missing_key"
+    history = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).limit(24).all()
+    messages = [{
+        "role": "system",
+        "content": (
+            "Create a configuration for an ordinary single-user Telegram bot using BOT WORLD's supported runtime. "
+            "Return ONLY JSON with: name, welcome_message, daily_bonus, referral_reward, minimum_withdrawal, "
+            "maximum_withdrawal, required_tasks_before_withdrawal, custom_menu, tasks. custom_menu is an array of "
+            "{label, reply}; tasks is an array of {title, description, link, reward}. Do not include gambling, "
+            "betting, dangerous or age-restricted services, AI chatbot products, bot-creator platforms, or group bots. "
+            "Do not invent payment integrations. Use zero values to disable optional rewards. Do not invent links, "
+            "credentials, or commitments. If requested behavior is not supported by this runtime, state that in the "
+            "welcome_message and keep the configuration safe and honest."
+        )
+    }]
+    for item in history:
+        if item.role == "assistant" and item.content.startswith("Your request has been saved."):
+            continue
+        attachment = db.session.get(AIProjectAttachment, item.attachment_id) if item.attachment_id else None
+        if attachment and attachment.mime_type.startswith("image/"):
+            encoded = base64.b64encode(attachment.data).decode("ascii")
+            messages.append({"role": item.role, "content": [
+                {"type": "text", "text": item.content},
+                {"type": "image_url", "image_url": {"url": f"data:{attachment.mime_type};base64,{encoded}"}},
+            ]})
+        else:
+            messages.append({"role": item.role, "content": item.content})
+    messages.append({"role": "user", "content": "Generate the final supported bot configuration now. " + prompt})
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "messages": messages,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=90,
+    )
+    if response.status_code == 429:
+        return None, "rate_limited"
+    response.raise_for_status()
+    choices = response.json().get("choices") or []
+    if not choices:
+        return None, "empty_response"
+    try:
+        generated = json.loads(choices[0]["message"]["content"])
+    except (ValueError, TypeError):
+        return None, "invalid_generated_output"
+    if not isinstance(generated, dict):
+        return None, "invalid_generated_output"
+    return generated, None
+
+
+def apply_generated_bot_config(project, owner_id, generated):
+    if not project.bot_id:
+        raise ValueError("bot_not_connected")
+    bot = CreatedBot.query.filter_by(id=project.bot_id, owner_id=owner_id, deleted=False).first()
+    if not bot:
+        raise ValueError("bot_not_found")
+    config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
+    if not config:
+        config = BotConfiguration(bot_id=bot.id, settings={})
+        db.session.add(config)
+    settings = dict(config.settings or {})
+    settings["welcome_message"] = str(generated.get("welcome_message") or f"Welcome to {bot.name}!")[:3000]
+    settings["daily_bonus"] = str(max(Decimal("0"), Decimal(str(generated.get("daily_bonus", "0")))))
+    settings["referral_reward"] = str(max(Decimal("0"), Decimal(str(generated.get("referral_reward", "0")))))
+    settings["minimum_withdrawal"] = str(max(Decimal("0"), Decimal(str(generated.get("minimum_withdrawal", "0")))))
+    settings["maximum_withdrawal"] = str(max(Decimal("0"), Decimal(str(generated.get("maximum_withdrawal", "0")))))
+    settings["required_tasks_before_withdrawal"] = max(0, int(generated.get("required_tasks_before_withdrawal", 0)))
+    settings["currency"] = settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")
+    custom_menu = generated.get("custom_menu") or []
+    settings["custom_menu"] = [
+        {"label": str(item.get("label", ""))[:40], "reply": str(item.get("reply", ""))[:2000]}
+        for item in custom_menu[:12]
+        if isinstance(item, dict) and str(item.get("label", "")).strip() and str(item.get("reply", "")).strip()
+    ]
+    config.settings = settings
+    BotTaskCompletion.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+    BotTask.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+    for item in (generated.get("tasks") or [])[:20]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title", "")).strip()[:150]
+        if not title:
+            continue
+        reward = max(Decimal("0"), Decimal(str(item.get("reward", "0"))))
+        link = str(item.get("link", "")).strip()[:1000]
+        db.session.add(BotTask(
+            bot_id=bot.id,
+            title=title,
+            description=str(item.get("description", ""))[:2000],
+            link=link,
+            reward=reward,
+            task_type="channel" if "t.me/" in link or link.startswith("@") else "link",
+        ))
+    project.status = "built"
+    project.updated_at = utcnow()
+    db.session.commit()
+    return bot
+
+
 def groq_generate_website(project, prompt):
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
@@ -1419,6 +1525,39 @@ def published_website(slug):
     response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self';"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@app.post("/api/ai/projects/<int:project_id>/build-bot")
+@require_user
+def build_ai_telegram_bot(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    if project.project_type != "telegram_bot":
+        return jsonify({"ok": False, "error": "This action is only for Telegram bot projects."}), 400
+    if not project.bot_id:
+        return jsonify({"ok": False, "error": "Connect the BotFather token securely before building the bot."}), 400
+    data = request.get_json(silent=True) or {}
+    prompt = str(data.get("prompt", "")).strip() or "Build the bot from the saved project conversation."
+    if ai_request_is_restricted(prompt):
+        return jsonify({"ok": False, "error": "BOT WORLD AI cannot build that type of bot."}), 400
+    try:
+        generated, error_code = groq_generate_bot_config(project, prompt)
+    except requests.RequestException:
+        generated, error_code = None, "temporary_failure"
+    if error_code:
+        create_or_queue_ai_job(user, project, prompt, job_type="bot_build")
+        project.status = "queued"
+        db.session.commit()
+        return jsonify({"ok": True, "queued": True, "message": "Bot build saved. It will resume automatically when AI capacity is available."}), 202
+    try:
+        bot = apply_generated_bot_config(project, user.id, generated)
+    except (ValueError, InvalidOperation, TypeError):
+        return jsonify({"ok": False, "error": "The requested configuration could not be safely applied. Add more detail and try again."}), 422
+    message = f"Your bot @{bot.username} has been configured. Open it and send /start to test the new setup."
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content=message))
+    db.session.commit()
+    return jsonify({"ok": True, "message": message, "bot_username": bot.username})
 
 
 @app.post("/api/ai/projects/<int:project_id>/build")
