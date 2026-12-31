@@ -5,12 +5,13 @@ import hmac
 import hashlib
 import secrets
 import urllib.parse
+from html import escape as html_escape
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 import requests
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory, Response
 from flask_sqlalchemy import SQLAlchemy
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -235,6 +236,28 @@ class AIProjectMessage(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class AIProjectArtifact(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    project_id = db.Column(db.Integer, db.ForeignKey("ai_project.id"), nullable=False)
+    file_name = db.Column(db.String(180), nullable=False)
+    language = db.Column(db.String(40), default="text")
+    content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PublishedApp(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    project_id = db.Column(db.Integer, db.ForeignKey("ai_project.id"), nullable=False)
+    owner_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    slug = db.Column(db.String(100), unique=True, nullable=False)
+    title = db.Column(db.String(180), nullable=False)
+    html_content = db.Column(db.Text, nullable=False)
+    css_content = db.Column(db.Text, default="")
+    js_content = db.Column(db.Text, default="")
+    published = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class AIJob(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey("ai_project.id"), nullable=False)
@@ -244,6 +267,8 @@ class AIJob(db.Model):
     attempts = db.Column(db.Integer, default=0)
     next_retry_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     last_error_code = db.Column(db.String(40))
+    job_type = db.Column(db.String(30), default="conversation")
+    public_base_url = db.Column(db.String(500))
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
