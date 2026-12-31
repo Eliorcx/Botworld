@@ -21,6 +21,9 @@ class ProjectPolicyTests(unittest.TestCase):
         self.assertTrue(botworld.ai_request_is_restricted("Create a bot creator platform"))
         self.assertFalse(botworld.ai_request_is_restricted("Create a study planner website"))
 
+    def test_ai_chat_rejects_bot_tokens(self):
+        self.assertTrue(botworld.contains_telegram_bot_token("123456789:abcdefghijklmnopqrstuvwxyz1234567890"))
+
     def test_token_encryption_round_trip(self):
         token = "123456789:TEST_TOKEN_SHOULD_NOT_BE_LOGGED"
         encrypted = botworld.encrypt_token(token)
