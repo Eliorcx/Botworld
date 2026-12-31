@@ -768,19 +768,24 @@ async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 previous_states = setting_value("botworld_ban_bot_states", {})
                 restore = previous_states.pop(str(user.telegram_id), {})
                 save_setting("botworld_ban_bot_states", previous_states)
+                restored_all = True
                 for bot in CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all():
                     should_run = bool(restore.get(str(bot.id), False))
                     if should_run:
                         try:
-                            configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
+                            started = configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
                         except Exception:
+                            started = False
+                        if not started:
                             bot.active = False
+                            restored_all = False
                     else:
                         bot.active = False
                 db.session.commit()
-                await update.message.reply_text("User unbanned.")
+                await update.message.reply_text("User unbanned." if restored_all else "User unbanned, but some bot runtimes need webhook configuration.")
                 try:
-                    await context.bot.send_message(user.telegram_id, "Your account has been unbanned. All features of BOT WORLD have been activated again.")
+                    notice = "Your account has been unbanned. All features of BOT WORLD have been activated again." if restored_all else "Your account has been unbanned. BOT WORLD access is restored, but some bot runtimes are waiting for configuration."
+                    await context.bot.send_message(user.telegram_id, notice)
                 except TelegramError:
                     pass
                 return
