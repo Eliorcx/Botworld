@@ -1258,7 +1258,7 @@ def get_ai_project(user, project_id):
     messages = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).all()
     return jsonify({
         "ok": True,
-        "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status},
+        "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status, "bot_id": project.bot_id},
         "messages": [{"role": item.role, "content": item.content, "created_at": item.created_at.isoformat()} for item in messages],
     })
 
