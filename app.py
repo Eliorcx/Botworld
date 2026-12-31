@@ -1706,6 +1706,8 @@ def build_ai_website(user, project_id):
         return jsonify({"ok": False, "error": "Website publishing is for website and Mini App projects. Telegram bot projects use the bot connection workflow."}), 400
     data = request.get_json(silent=True) or {}
     prompt = str(data.get("prompt", "")).strip()
+    if contains_telegram_bot_token(prompt):
+        return jsonify({"ok": False, "error": "For security, do not paste bot tokens into project prompts. Use the secure Connect Bot Token field."}), 400
     if prompt and ai_request_is_restricted(prompt):
         return jsonify({"ok": False, "error": "BOT WORLD AI cannot publish that type of project."}), 400
     build_prompt = prompt or "Build the complete website from the saved project conversation."
