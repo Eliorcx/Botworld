@@ -1122,6 +1122,149 @@ def continue_ai_project(user, project_id):
     return jsonify({"ok": True, "queued": False, "reply": answer})
 
 
+def groq_generate_website(project, prompt):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None, "missing_key"
+    history = AIProjectMessage.query.filter_by(project_id=project.id).order_by(AIProjectMessage.created_at.asc()).limit(24).all()
+    messages = [{
+        "role": "system",
+        "content": (
+            "Generate a complete responsive website or Telegram Mini App front-end for the user's project. "
+            "Return ONLY a valid JSON object with exactly these string fields: title, html, css, js. "
+            "The html field must contain the page body or a complete HTML document. Keep code self-contained. "
+            "Do not include gambling, betting, weapons, dangerous or age-restricted services, AI chatbot products, "
+            "bot-creator platforms, or group bots. Do not include secrets, API tokens, or credential collection. "
+            "Use accessible mobile-first layouts. If the request lacks key requirements, ask clarifying questions "
+            "in the normal AI conversation instead of generating an incomplete site."
+        )
+    }]
+    for item in history:
+        if item.role == "assistant" and item.content.startswith("Your request has been saved."):
+            continue
+        messages.append({"role": item.role, "content": item.content})
+    messages.append({"role": "user", "content": "Build and publish the website now using the agreed project requirements. " + prompt})
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "messages": messages,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=90,
+    )
+    if response.status_code == 429:
+        return None, "rate_limited"
+    response.raise_for_status()
+    choices = response.json().get("choices") or []
+    if not choices:
+        return None, "empty_response"
+    try:
+        generated = json.loads(choices[0]["message"]["content"])
+    except (ValueError, TypeError):
+        return None, "invalid_generated_output"
+    if not isinstance(generated, dict) or not str(generated.get("html", "")).strip():
+        return None, "invalid_generated_output"
+    return {
+        "title": str(generated.get("title") or project.name)[:180],
+        "html": str(generated.get("html", ""))[:1000000],
+        "css": str(generated.get("css", ""))[:300000],
+        "js": str(generated.get("js", ""))[:300000],
+    }, None
+
+
+def publish_generated_website(project, owner_id, generated, public_base_url):
+    slug = secrets.token_hex(7)
+    published = PublishedApp(
+        project_id=project.id,
+        owner_id=owner_id,
+        slug=slug,
+        title=generated["title"],
+        html_content=generated["html"],
+        css_content=generated["css"],
+        js_content=generated["js"],
+        published=True,
+    )
+    db.session.add(published)
+    db.session.add(AIProjectArtifact(project_id=project.id, file_name="index.html", language="html", content=generated["html"]))
+    db.session.add(AIProjectArtifact(project_id=project.id, file_name="style.css", language="css", content=generated["css"]))
+    db.session.add(AIProjectArtifact(project_id=project.id, file_name="app.js", language="javascript", content=generated["js"]))
+    project.name = generated["title"]
+    project.status = "published"
+    project.updated_at = utcnow()
+    db.session.flush()
+    return public_base_url.rstrip("/") + "/p/" + slug
+
+
+@app.get("/p/<slug>")
+def published_website(slug):
+    published = PublishedApp.query.filter_by(slug=slug, published=True).first()
+    if not published:
+        return jsonify({"ok": False, "error": "Published website not found."}), 404
+    document = published.html_content
+    css = "<style>" + published.css_content.replace("</style", "<\\/style") + "</style>"
+    js = "<script>" + published.js_content.replace("</script", "<\\/script") + "</script>"
+    if "</head>" in document.lower():
+        position = document.lower().find("</head>")
+        document = document[:position] + css + document[position:]
+    else:
+        document = css + document
+    if "</body>" in document.lower():
+        position = document.lower().rfind("</body>")
+        document = document[:position] + js + document[position:]
+    else:
+        document += js
+    wrapped = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>" + html_escape(published.title) + "</title>"
+        "<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}"
+        "iframe{width:100%;height:100%;border:0}</style></head><body>"
+        "<iframe title='" + html_escape(published.title) + "' sandbox='allow-scripts allow-forms allow-popups' "
+        "srcdoc=\"" + html_escape(document, quote=True) + "\"></iframe></body></html>"
+    )
+    response = Response(wrapped, mimetype="text/html")
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self';"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.post("/api/ai/projects/<int:project_id>/build")
+@require_user
+def build_ai_website(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    if project.project_type not in ("website", "mini_app"):
+        return jsonify({"ok": False, "error": "Website publishing is for website and Mini App projects. Telegram bot projects use the bot connection workflow."}), 400
+    data = request.get_json(silent=True) or {}
+    prompt = str(data.get("prompt", "")).strip()
+    if prompt and ai_request_is_restricted(prompt):
+        return jsonify({"ok": False, "error": "BOT WORLD AI cannot publish that type of project."}), 400
+    build_prompt = prompt or "Build the complete website from the saved project conversation."
+    try:
+        generated, error_code = groq_generate_website(project, build_prompt)
+    except requests.RequestException:
+        generated, error_code = None, "temporary_failure"
+    if error_code:
+        create_or_queue_ai_job(
+            user,
+            project,
+            build_prompt,
+            job_type="website_build",
+            public_base_url=request.host_url.rstrip("/"),
+        )
+        project.status = "queued"
+        db.session.commit()
+        return jsonify({"ok": True, "queued": True, "message": "Website build saved. It will resume automatically when AI capacity is available."}), 202
+    url = publish_generated_website(project, user.id, generated, request.host_url.rstrip("/"))
+    db.session.add(AIProjectMessage(project_id=project.id, role="assistant", content="Your website has been published: " + url))
+    db.session.commit()
+    return jsonify({"ok": True, "queued": False, "url": url, "title": generated["title"]})
+
+
 # --------------------------------------------------
 # SUPPORT
 # --------------------------------------------------
