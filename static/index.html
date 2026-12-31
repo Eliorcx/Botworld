@@ -190,7 +190,7 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
     <div id="aiConversation"></div>
     <div id="aiBotConnect" class="card hidden">
       <h3>Securely Connect Your Telegram Bot</h3>
-      <p class="muted">Paste the BotFather token here. It is sent directly to BOT WORLD's secure connection endpoint and is not added to the AI conversation.</p>
+      <p class="muted">For Telegram bot or Mini App projects, paste the BotFather token here. It is sent directly to BOT WORLD's secure connection endpoint and is not added to the AI conversation.</p>
       <input id="aiBotToken" type="password" autocomplete="off" placeholder="BotFather API token">
       <button class="secondary" onclick="connectAIBot()">Connect Telegram Bot</button>
       <div id="aiBotConnectResult" class="muted"></div>
@@ -734,7 +734,7 @@ async function loadCurrentAIProject() {
   try {
     const data = await api("/api/ai/projects/" + activeProjectId);
     const connectBox = document.getElementById("aiBotConnect");
-    if (connectBox) connectBox.classList.toggle("hidden", data.project.project_type !== "telegram_bot");
+    if (connectBox) connectBox.classList.toggle("hidden", !["telegram_bot", "mini_app"].includes(data.project.project_type));
     box.innerHTML = "";
     data.messages.forEach(function(item) {
       const message = document.createElement("div");
