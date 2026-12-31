@@ -2313,10 +2313,7 @@ def created_bot_webhook(bot_id):
                         [{"text": "➖ Remove Admin", "callback_data": "created_admin:admin_remove"}],
                         [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
                     ]
-                    created_bot_send(bot, chat_id, "🛡 ADMIN MANAGEMENT
-
-" + "
-".join(f"Admin Telegram ID: {item.telegram_id}" for item in admins), {"inline_keyboard": rows})
+                    created_bot_send(bot, chat_id, "🛡 ADMIN MANAGEMENT\\n\\n" + "\\n".join(f"Admin Telegram ID: {item.telegram_id}" for item in admins), {"inline_keyboard": rows})
                 elif action == "admin_add":
                     settings["admin_state"] = {"type": "admin_add"}
                     config.settings = settings
