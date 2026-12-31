@@ -828,13 +828,13 @@ async function loadCurrentAIProject() {
       if (buildButton) buildButton.textContent = data.project.project_type === "mini_app" ? "Build & Publish Mini App" : "Build & Publish Website";
     }
     box.innerHTML = "";
-    data.messages.forEach(function(item) {
+    for (const item of data.messages) {
       const message = document.createElement("div");
       message.className = "message";
       message.textContent = (item.role === "assistant" ? "BOT WORLD AI: " : "You: ") + item.content;
       box.append(message);
       if (item.attachment) await renderProjectAttachment(message, activeProjectId, item.attachment);
-    });
+    }
   } catch (error) { box.textContent = error.message; }
 }
 
@@ -1075,13 +1075,13 @@ async function openAIProject(id) {
       projectAction.append(tokenInput, connect);
     }
     if (projectAction.childNodes.length) box.append(projectAction);
-    data.messages.forEach(function(item) {
+    for (const item of data.messages) {
       const message = document.createElement("div");
       message.className = "message";
       message.textContent = (item.role === "assistant" ? "BOT WORLD AI: " : "You: ") + item.content;
       box.append(message);
       if (item.attachment) await renderProjectAttachment(message, id, item.attachment);
-    });
+    }
     const artifactData = await api("/api/ai/projects/" + id + "/artifacts");
     if (artifactData.artifacts.length) {
       const filesHeading = document.createElement("h3");
