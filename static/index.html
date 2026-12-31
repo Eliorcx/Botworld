@@ -784,6 +784,36 @@ async function startAIProject() {
   } catch (error) { result.textContent = error.message; }
 }
 
+async function renderProjectAttachment(container, projectId, attachment) {
+  if (!attachment) return;
+  try {
+    const response = await fetch("/api/ai/projects/" + projectId + "/attachments/" + attachment.id, {
+      headers: {"X-Telegram-Init-Data": initData}
+    });
+    if (!response.ok) return;
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    if (attachment.mime_type.startsWith("image/")) {
+      const image = document.createElement("img");
+      image.src = objectUrl;
+      image.alt = attachment.file_name || "Project reference image";
+      image.style.maxWidth = "100%";
+      image.style.borderRadius = "12px";
+      container.append(image);
+    } else if (attachment.mime_type.startsWith("audio/")) {
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.src = objectUrl;
+      audio.style.width = "100%";
+      container.append(audio);
+    } else {
+      const file = document.createElement("small");
+      file.textContent = "Attachment: " + attachment.file_name;
+      container.append(file);
+    }
+  } catch (_) {}
+}
+
 async function loadCurrentAIProject() {
   const box = document.getElementById("aiConversation");
   if (!activeProjectId) { box.textContent = "Start a new project here. Use History to reopen older projects."; return; }
