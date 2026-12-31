@@ -1004,6 +1004,10 @@ def ai_request_is_restricted(prompt):
     restricted_terms = (
         "casino", "sports betting", "sportsbook", "wagering", "betting app",
         "gambling", "weapon", "firearm", "explosive", "drug marketplace",
+        "alcohol store", "liquor store", "beer shop", "wine shop",
+        "vape shop", "nicotine", "tobacco shop", "cigarette sales",
+        "marijuana dispensary", "cannabis shop", "thc products",
+        "adult content", "pornography", "dangerous challenge",
     )
     excluded_project_types = (
         "ai chatbot", "chatbot", "conversational ai", "bot creator platform",
