@@ -561,6 +561,24 @@ def search_bot(user):
 # SUPPORT
 # --------------------------------------------------
 
+@app.get("/api/support")
+@require_user
+def support_history(user):
+    messages = SupportMessage.query.filter_by(
+        user_id=user.id,
+        bot_id=None
+    ).order_by(SupportMessage.created_at.asc()).all()
+    return jsonify({
+        "ok": True,
+        "messages": [{
+            "id": item.id,
+            "message": item.message,
+            "reply": item.reply,
+            "created_at": item.created_at.isoformat()
+        } for item in messages]
+    })
+
+
 @app.post("/api/support")
 @require_user
 def send_support_message(user):
@@ -639,9 +657,23 @@ def owner_reply(user, message_id):
     message.is_read = True
     db.session.commit()
 
+    recipient = db.session.get(User, message.user_id)
+    notified = False
+    if recipient:
+        try:
+            telegram_request("sendMessage", payload={
+                "chat_id": recipient.telegram_id,
+                "text": "💬 BOT WORLD SUPPORT REPLY\\n\\n" + reply
+            })
+            notified = True
+        except Exception:
+            # Keep the saved reply even if Telegram delivery is temporarily unavailable.
+            notified = False
+
     return jsonify({
         "ok": True,
-        "message": "Reply saved."
+        "message": "Reply saved.",
+        "notified": notified
     })
 
 
