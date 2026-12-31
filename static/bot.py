@@ -228,6 +228,19 @@ async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data.startswith("owner_broadcast_"):
+        if not platform_owner(query.from_user.id):
+            await query.answer("Access denied.", show_alert=True)
+            return
+        audience = query.data.rsplit("_", 1)[1]
+        if audience not in ("users", "bots", "both"):
+            await query.answer("Invalid audience.", show_alert=True)
+            return
+        context.user_data["broadcast_audience"] = audience
+        context.user_data["owner_action"] = "broadcast_text"
+        await query.answer()
+        await query.message.reply_text("Send the broadcast text, photo, video, document, audio or voice note.")
+        return
     if query.data.startswith("owner_appeal_reply_"):
         if not platform_owner(query.from_user.id):
             await query.answer("Access denied.", show_alert=True)
@@ -271,8 +284,14 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
             return
         if action == "broadcast":
-            context.user_data["owner_action"] = "broadcast_audience"
-            await query.message.reply_text("Send audience: users, bots, or both.")
+            await query.message.reply_text(
+                "Choose the broadcast audience:",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("BOT WORLD Users", callback_data="owner_broadcast_users")],
+                    [InlineKeyboardButton("Created Bot Users", callback_data="owner_broadcast_bots")],
+                    [InlineKeyboardButton("Both", callback_data="owner_broadcast_both")],
+                ]),
+            )
             return
         prompts = {
             "premium_on": "Send Special User ID and duration, e.g. BW123456 7d. Units: m, h, d, w, mo.",
