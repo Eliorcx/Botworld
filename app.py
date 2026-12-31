@@ -653,6 +653,13 @@ def connect_bot(user):
             "error": "Telegram could not validate this bot token."
         }), 400
 
+    active_count = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
+    if not user.is_premium and active_count >= 6:
+        return jsonify({
+            "ok": False,
+            "error": "Your Free plan allows up to 6 active bots. Contact @Elior_plus for Premium information."
+        }), 403
+
     existing = CreatedBot.query.filter_by(
         bot_id=int(telegram_bot["id"])
     ).first()
@@ -701,6 +708,10 @@ def toggle_bot(user, bot_id):
     if not bot:
         return jsonify({"ok": False, "error": "Bot not found."}), 404
 
+    if not bot.active and not user.is_premium:
+        active_count = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
+        if active_count >= 6:
+            return jsonify({"ok": False, "error": "Your Free plan allows up to 6 active bots."}), 403
     bot.active = not bot.active
     db.session.commit()
 
