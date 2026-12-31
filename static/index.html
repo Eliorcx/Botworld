@@ -259,6 +259,15 @@ async function loadDashboard() {
         ? "Premium expires: " + new Date(data.premium_until).toLocaleString()
         : "You are currently using a Free account.";
   } catch (error) {
+    if (error.message.includes("Coming Soon")) {
+      document.querySelector(".app").innerHTML = `
+        <div class="hero" style="margin-top:18vh">
+          <h1>BOT WORLD</h1>
+          <p class="muted">Coming Soon!</p>
+          <p class="muted">The Mini App is being prepared for release. Please use the BOT WORLD Telegram bot for available features.</p>
+        </div>`;
+      return;
+    }
     toast(error.message);
   }
 }
