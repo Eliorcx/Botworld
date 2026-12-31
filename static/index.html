@@ -20,7 +20,8 @@ header{display:flex;align-items:center;justify-content:space-between;padding:12p
 .menu-btn{background:#171b30;border:1px solid #303653;color:white;padding:11px 14px;border-radius:12px}
 .nav{display:none;background:#11162a;border:1px solid #252c48;border-radius:15px;padding:10px;margin-bottom:18px}
 .nav button{display:block;width:100%;text-align:left;background:none;border:0;color:white;padding:13px;border-radius:9px}
-.nav button:hover{background:#242b48}
+ .nav button:hover{background:#242b48}
+.nav button.current{background:#242b48;border-left:3px solid #8c70ff;padding-left:10px}
 .page{display:none}
 .page.active{display:block}
 .hero{background:linear-gradient(135deg,#26205a,#111a38);padding:24px;border-radius:20px;border:1px solid #49417c;margin-bottom:16px}
@@ -332,6 +333,10 @@ function showPage(page) {
   document.getElementById(page).classList.add("active");
   const menuButton = document.getElementById("menuButton");
   if (menuButton) menuButton.style.display = page === "dashboard" ? "none" : "inline-block";
+  document.querySelectorAll("#nav button").forEach(button => {
+    const match = (button.getAttribute("onclick") || "").match(/showPage\('([^']+)'\)/);
+    button.classList.toggle("current", !!match && match[1] === page);
+  });
   document.getElementById("nav").style.display = "none";
 
   if (page === "mybots") loadBots();
