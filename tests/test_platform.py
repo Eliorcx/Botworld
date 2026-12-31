@@ -38,6 +38,17 @@ class ProjectPolicyTests(unittest.TestCase):
         self.assertEqual(botworld.decrypt_token(encrypted), token)
 
 
+class PlatformRouteTests(unittest.TestCase):
+    def test_health_endpoint(self):
+        response = botworld.app.test_client().get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["ok"])
+
+    def test_mini_app_api_rejects_missing_telegram_authentication(self):
+        response = botworld.app.test_client().get("/api/me")
+        self.assertEqual(response.status_code, 401)
+
+
 class PublishedWebsiteTests(unittest.TestCase):
     def test_published_site_is_sandboxed(self):
         slug = "ci-" + uuid.uuid4().hex
