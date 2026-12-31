@@ -55,7 +55,7 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
 <div class="app">
 <header>
   <div class="brand">BOT<span>WORLD</span></div>
-  <button class="menu-btn" onclick="toggleMenu()">☰ Menu</button>
+  <button class="menu-btn" id="menuButton" onclick="toggleMenu()">☰ Menu</button>
 </header>
 
 <nav class="nav" id="nav">
@@ -109,6 +109,20 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
     <div class="row">
       <button class="secondary" onclick="openLink('https://t.me/Bot_world_officials')">Official Channel</button>
       <button class="secondary" onclick="openLink('https://t.me/Elior_updates')">Developer Channel</button>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Quick Access</h3>
+    <div class="grid">
+      <button class="secondary" onclick="showPage('mybots')">🤖 My Bots</button>
+      <button class="secondary" onclick="showPage('premium')">⭐ Premium</button>
+      <button class="secondary" onclick="showPage('statistics')">📊 Statistics</button>
+      <button class="secondary" onclick="showPage('support')">💬 Support</button>
+      <button class="secondary" onclick="showPage('promotion')">📢 Promotion</button>
+      <button class="secondary" onclick="showPage('search')">🔎 Search</button>
+      <button class="secondary" onclick="showPage('chats')">🌐 Chats</button>
+      <button class="secondary" onclick="showPage('ai')">✨ AI</button>
+      <button class="secondary" onclick="showPage('history')">🕘 History</button>
     </div>
   </div>
 </section>
@@ -316,6 +330,8 @@ function showPage(page) {
   }
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   document.getElementById(page).classList.add("active");
+  const menuButton = document.getElementById("menuButton");
+  if (menuButton) menuButton.style.display = page === "dashboard" ? "none" : "inline-block";
   document.getElementById("nav").style.display = "none";
 
   if (page === "mybots") loadBots();
