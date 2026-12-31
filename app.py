@@ -2278,7 +2278,7 @@ def created_bot_webhook(bot_id):
                     BotMember.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotDevice.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotReferralReward.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
-                BotProcessedUpdate.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotProcessedUpdate.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotAdmin.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotTaskCompletion.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotTask.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
