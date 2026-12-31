@@ -1699,6 +1699,23 @@ def send_support_message(user):
 
     db.session.add(support_message)
     db.session.commit()
+    if OWNER_ID:
+        try:
+            telegram_request(
+                "sendMessage",
+                payload={
+                    "chat_id": int(OWNER_ID),
+                    "text": f"💬 New BOT WORLD support message #{support_message.id}\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{message[:3000]}",
+                    "reply_markup": {
+                        "inline_keyboard": [[{
+                            "text": "Reply",
+                            "callback_data": f"owner_support_reply_{support_message.id}",
+                        }]]
+                    },
+                },
+            )
+        except Exception:
+            app.logger.warning("Could not notify platform owner about support message id=%s", support_message.id)
 
     return jsonify({
         "ok": True,
