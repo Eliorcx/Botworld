@@ -5,7 +5,7 @@ services:
     region: oregon
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app
+    startCommand: python static/bot.py & gunicorn app:app --workers 1 --threads 4 --timeout 120
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
@@ -20,5 +20,9 @@ services:
         sync: false
       - key: MINI_APP_URL
         sync: false
+      - key: WEBHOOK_BASE_URL
+        sync: false
+      - key: DEFAULT_CURRENCY
+        value: NGN
       - key: SUPPORT_USERNAME
         value: Elior_plus
