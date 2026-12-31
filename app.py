@@ -1074,7 +1074,15 @@ def created_bot_webhook(bot_id):
                     person.first_name = actor.get("first_name")
                     person.verified = True
                     db.session.commit()
-                    created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu())
+                    current_settings = config.settings if config and isinstance(config.settings, dict) else {}
+                    if current_settings.get("device_verification") and not person.device_verified:
+                        device_url = f"{MINI_APP_URL.rstrip('/')}/device/{bot.id}" if MINI_APP_URL else ""
+                        if device_url:
+                            created_bot_send(bot, chat_id, "Membership verified. Complete device verification to continue.", {"inline_keyboard": [[{"text": "🔐 Verify This Device", "web_app": {"url": device_url}}]]})
+                        else:
+                            created_bot_send(bot, chat_id, "Device verification is enabled, but the Mini App URL is not configured. Contact the bot owner.")
+                    else:
+                        created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu())
                     telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Membership verified."})
                 else:
                     telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Please join the developer channel first.", "show_alert": True})
@@ -1183,7 +1191,14 @@ def created_bot_webhook(bot_id):
                 person.first_name = actor.get("first_name")
                 person.verified = True
                 db.session.commit()
-                created_bot_send(bot, chat_id, f"Welcome to {bot.name}! Choose an option:", created_bot_menu())
+                if current_settings.get("device_verification") and not person.device_verified:
+                    device_url = f"{MINI_APP_URL.rstrip('/')}/device/{bot.id}" if MINI_APP_URL else ""
+                    if device_url:
+                        created_bot_send(bot, chat_id, "Channel membership verified. Complete device verification to continue.", {"inline_keyboard": [[{"text": "🔐 Verify This Device", "web_app": {"url": device_url}}]]})
+                    else:
+                        created_bot_send(bot, chat_id, "Device verification is enabled, but the Mini App URL is not configured. Contact the bot owner.")
+                else:
+                    created_bot_send(bot, chat_id, f"Welcome to {bot.name}! Choose an option:", created_bot_menu())
             elif text_value == "/admin":
                 if int(actor["id"]) != int(bot.owner.telegram_id):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner.")
