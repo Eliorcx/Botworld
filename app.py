@@ -13,6 +13,7 @@ from functools import wraps
 
 import requests
 from flask import Flask, jsonify, request, send_from_directory, Response
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_sqlalchemy import SQLAlchemy
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -1443,12 +1444,13 @@ def build_ai_website(user, project_id):
             project,
             build_prompt,
             job_type="website_build",
-            public_base_url=request.host_url.rstrip("/"),
+            public_base_url=(os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/") or request.host_url.rstrip("/")),
         )
         project.status = "queued"
         db.session.commit()
         return jsonify({"ok": True, "queued": True, "message": "Website build saved. It will resume automatically when AI capacity is available."}), 202
-    url = publish_generated_website(project, user.id, generated, request.host_url.rstrip("/"))
+    public_base_url = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/") or request.host_url.rstrip("/")
+    url = publish_generated_website(project, user.id, generated, public_base_url)
     if project.project_type == "mini_app" and project.bot_id:
         linked_bot = db.session.get(CreatedBot, project.bot_id)
         if linked_bot:
