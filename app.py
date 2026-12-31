@@ -127,6 +127,16 @@ class BotDevice(db.Model):
     __table_args__ = (db.UniqueConstraint("bot_id", "device_id", name="uq_bot_device_identity"),)
 
 
+class BotReferralReward(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    referrer_telegram_id = db.Column(db.BigInteger, nullable=False)
+    referred_telegram_id = db.Column(db.BigInteger, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (db.UniqueConstraint("bot_id", "referred_telegram_id", name="uq_bot_referral_once"),)
+
+
 class BotTask(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
@@ -1072,6 +1082,8 @@ def created_bot_webhook(bot_id):
                     ]})
                 elif action == "clear_yes":
                     BotMember.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotDevice.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
+                    BotReferralReward.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     BotAdmin.query.filter_by(bot_id=bot.id).delete(synchronize_session=False)
                     config.settings = {"webhook_secret": settings.get("webhook_secret")}
                     db.session.commit()
@@ -1263,7 +1275,7 @@ def created_bot_webhook(bot_id):
             config = BotConfiguration.query.filter_by(bot_id=bot.id).first()
             current_settings = config.settings if config and isinstance(config.settings, dict) else {}
             is_owner = is_created_bot_admin(bot, actor["id"])
-            if current_settings.get("paused") and not is_owner and not text_value.startswith("/start"):
+            if current_settings.get("paused") and not is_owner:
                 created_bot_send(bot, chat_id, "This bot is currently stopped by its owner.")
                 return jsonify({"ok": True})
             admin_state = current_settings.get("admin_state") if is_owner else None
