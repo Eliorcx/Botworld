@@ -116,6 +116,7 @@ class BotMember(db.Model):
     referred_by = db.Column(db.BigInteger)
     last_bonus_at = db.Column(db.DateTime(timezone=True))
     device_verified = db.Column(db.Boolean, default=False)
+    start_count = db.Column(db.Integer, default=0)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
@@ -2656,6 +2657,18 @@ def created_bot_webhook(bot_id):
                                 db.session.commit()
                     except ValueError:
                         pass
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
+                if not person:
+                    person = BotMember(bot_id=bot.id, telegram_id=int(actor["id"]))
+                    db.session.add(person)
+                person.username = actor.get("username")
+                person.first_name = actor.get("first_name")
+                if bot.owner and int(bot.owner.telegram_id) == int(actor["id"]):
+                    person.start_count = int(person.start_count or 0) + 1
+                    db.session.commit()
+                    if person.start_count == 1:
+                        created_bot_send(bot, chat_id, "👑 Bot owner recognized. Send /start again to continue to the channel verification.")
+                        return jsonify({"ok": True})
                 missing_channels = created_bot_missing_channels(bot, actor["id"], current_settings)
                 if missing_channels:
                     created_bot_send(
@@ -2664,11 +2677,6 @@ def created_bot_webhook(bot_id):
                         created_bot_join_keyboard(missing_channels),
                     )
                     return jsonify({"ok": True})
-                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
-                if not person:
-                    person = BotMember(bot_id=bot.id, telegram_id=int(actor["id"]))
-                    db.session.add(person)
-                person.username = actor.get("username")
                 person.first_name = actor.get("first_name")
                 person.verified = True
                 attach_pending_referral(bot, person)
