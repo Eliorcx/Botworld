@@ -223,6 +223,7 @@ class AIProject(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     name = db.Column(db.String(180), nullable=False)
     project_type = db.Column(db.String(30), default="undetermined")
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"))
     status = db.Column(db.String(20), default="planning")
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
@@ -1075,6 +1076,59 @@ def create_ai_project(user):
     project.status = "planning"
     db.session.commit()
     return jsonify({"ok": True, "queued": False, "project_id": project.id, "reply": answer})
+
+
+@app.post("/api/ai/projects/<int:project_id>/connect-bot")
+@require_user
+def connect_ai_project_bot(user, project_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    if project.project_type != "telegram_bot":
+        return jsonify({"ok": False, "error": "Secure bot connection is only for Telegram bot projects."}), 400
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token", "")).strip()
+    if not token or len(token) > 200 or ":" not in token:
+        return jsonify({"ok": False, "error": "Enter a valid BotFather token."}), 400
+    try:
+        details = telegram_request("getMe", token=token)
+    except Exception:
+        return jsonify({"ok": False, "error": "Telegram could not validate this bot token."}), 400
+    existing = CreatedBot.query.filter_by(bot_id=int(details["id"])).first()
+    if existing and existing.owner_id != user.id:
+        return jsonify({"ok": False, "error": "This bot is already connected to another BOT WORLD account."}), 409
+    if existing:
+        bot = existing
+    else:
+        active_count = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).count()
+        if not user.is_premium and active_count >= 6:
+            return jsonify({"ok": False, "error": "Your Free plan allows up to 6 active bots."}), 403
+        bot = CreatedBot(
+            bot_id=int(details["id"]),
+            name=details.get("first_name", "Telegram Bot"),
+            username=details["username"],
+            encrypted_token=encrypt_token(token),
+            owner_id=user.id,
+            active=False,
+            deleted=False,
+        )
+        db.session.add(bot)
+        db.session.flush()
+        db.session.add(BotConfiguration(bot_id=bot.id, settings={}))
+        db.session.commit()
+    project.bot_id = bot.id
+    project.status = "bot_connected"
+    db.session.commit()
+    try:
+        runtime_active = configure_created_bot_webhook(bot, token)
+    except Exception:
+        runtime_active = False
+    return jsonify({
+        "ok": True,
+        "bot": {"name": bot.name, "username": bot.username},
+        "runtime_active": runtime_active,
+        "message": "Telegram bot connected and started." if runtime_active else "Token validated and stored securely. Configure WEBHOOK_BASE_URL to activate the bot runtime.",
+    })
 
 
 @app.get("/api/ai/projects/<int:project_id>")
