@@ -199,6 +199,12 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
       </div>
       <div id="voiceStatus" class="muted"></div>
     </div>
+    <div id="aiBotBuild" class="card hidden">
+      <h3>Build Your Telegram Bot</h3>
+      <p class="muted">After connecting the token, build the bot configuration from this project's conversation.</p>
+      <button class="primary" onclick="buildAITelegramBot()">Build Telegram Bot</button>
+      <div id="aiBotBuildResult" class="muted"></div>
+    </div>
     <div id="aiBotConnect" class="card hidden">
       <h3>Securely Connect Your Telegram Bot</h3>
       <p class="muted">For Telegram bot or Mini App projects, paste the BotFather token here. It is sent directly to BOT WORLD's secure connection endpoint and is not added to the AI conversation.</p>
@@ -746,6 +752,8 @@ async function loadCurrentAIProject() {
     const data = await api("/api/ai/projects/" + activeProjectId);
     const connectBox = document.getElementById("aiBotConnect");
     if (connectBox) connectBox.classList.toggle("hidden", !["telegram_bot", "mini_app"].includes(data.project.project_type));
+    const botBuildBox = document.getElementById("aiBotBuild");
+    if (botBuildBox) botBuildBox.classList.toggle("hidden", data.project.project_type !== "telegram_bot" || !data.project.bot_id);
     box.innerHTML = "";
     data.messages.forEach(function(item) {
       const message = document.createElement("div");
@@ -858,6 +866,21 @@ async function uploadVoiceNote(blob) {
     status.textContent = data.message;
     await loadCurrentAIProject();
   } catch (error) { status.textContent = error.message; }
+}
+
+async function buildAITelegramBot() {
+  const result = document.getElementById("aiBotBuildResult");
+  if (!activeProjectId) { toast("Start a Telegram bot project first."); return; }
+  result.textContent = "Building your Telegram bot…";
+  try {
+    const data = await api("/api/ai/projects/" + activeProjectId + "/build-bot", {
+      method:"POST",
+      body:JSON.stringify({})
+    });
+    result.textContent = data.queued ? data.message : data.message;
+    await loadCurrentAIProject();
+    loadProjectHistory();
+  } catch (error) { result.textContent = error.message; }
 }
 
 async function connectAIBot() {
