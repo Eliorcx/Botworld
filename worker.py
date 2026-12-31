@@ -196,6 +196,13 @@ def enforce_expired_premium_limits():
 
 
 def main():
+    with app.app_context():
+        AIJob.query.filter_by(status="processing").update({
+            "status": "queued",
+            "next_retry_at": utcnow(),
+        })
+        db.session.commit()
+        db.session.remove()
     logger.info("BOT WORLD AI queue worker started.")
     last_plan_check = 0
     while True:
