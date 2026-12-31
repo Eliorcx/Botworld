@@ -1086,6 +1086,9 @@ def created_bot_webhook(bot_id):
                     config.settings = current_settings
                     db.session.commit()
                     return jsonify({"ok": True})
+            user_state_key = f"bot_user_state:{bot.id}:{actor['id']}"
+            user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
+            user_state = user_state_row.value if user_state_row and isinstance(user_state_row.value, dict) else None
             if text_value.startswith("/start"):
                 member_status = telegram_request(
                     "getChatMember",
@@ -1116,6 +1119,140 @@ def created_bot_webhook(bot_id):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner.")
                 else:
                     created_bot_send(bot, chat_id, "👑 BOT OWNER PANEL", created_bot_owner_panel())
+            elif user_state:
+                mode = user_state.get("mode")
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
+                currency = current_settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")
+                if not person:
+                    db.session.delete(user_state_row)
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send /start to complete registration.")
+                elif mode == "gift":
+                    gift = BotGiftCode.query.filter_by(bot_id=bot.id, code=text_value.upper(), active=True).first()
+                    if not gift or gift.uses >= gift.max_uses:
+                        created_bot_send(bot, chat_id, "That gift code is invalid or has reached its use limit.")
+                    else:
+                        gift.uses += 1
+                        person.balance = (person.balance or Decimal("0")) + gift.amount
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Gift code redeemed. Added {gift.amount} {currency} to your balance.")
+                    db.session.delete(user_state_row)
+                    db.session.commit()
+                elif mode == "support":
+                    db.session.delete(user_state_row)
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Your support message has been sent to the bot owner.")
+                    try:
+                        created_bot_send(bot, bot.owner.telegram_id, f"💬 Support from @{actor.get('username') or actor['id']}\n\n{text_value[:3500]}")
+                    except Exception:
+                        pass
+                elif mode == "withdraw_amount":
+                    try:
+                        amount = Decimal(text_value)
+                        minimum = Decimal(str(current_settings.get("minimum_withdrawal", "0")))
+                        maximum = Decimal(str(current_settings.get("maximum_withdrawal", "999999999")))
+                        balance = Decimal(str(person.balance or "0"))
+                        if not amount.is_finite() or amount <= 0 or amount < minimum or amount > maximum or amount > balance:
+                            raise InvalidOperation()
+                    except (InvalidOperation, ValueError):
+                        created_bot_send(bot, chat_id, f"Enter a valid amount between {current_settings.get('minimum_withdrawal', '0')} and {current_settings.get('maximum_withdrawal', 'not set')} {currency}, not exceeding your balance.")
+                    else:
+                        user_state["amount"] = str(amount)
+                        user_state["mode"] = "withdraw_details"
+                        user_state_row.value = user_state
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, "Send your withdrawal destination details. Never send passwords or login codes.")
+                elif mode == "withdraw_details":
+                    amount = Decimal(user_state["amount"])
+                    minimum = Decimal(str(current_settings.get("minimum_withdrawal", "0")))
+                    maximum = Decimal(str(current_settings.get("maximum_withdrawal", "999999999")))
+                    if amount < minimum or amount > maximum or amount > Decimal(str(person.balance or "0")):
+                        db.session.delete(user_state_row)
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, "Your balance or withdrawal limits changed. Please start again.")
+                    else:
+                        withdrawal = BotWithdrawal(bot_id=bot.id, telegram_id=person.telegram_id, amount=amount, currency=currency, details=text_value[:1000])
+                        person.balance = Decimal(str(person.balance or "0")) - amount
+                        db.session.add(withdrawal)
+                        db.session.delete(user_state_row)
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Withdrawal request submitted. Amount: {amount} {currency}. Status: Pending.")
+                        try:
+                            created_bot_send(bot, bot.owner.telegram_id, f"💸 New withdrawal request\nUser: {person.telegram_id}\nAmount: {amount} {currency}\nDetails: {text_value[:700]}")
+                        except Exception:
+                            pass
+            elif text_value == "👥 Invite":
+                created_bot_send(bot, chat_id, f"👥 YOUR INVITE LINK\n\nhttps://t.me/{bot.username}?start={actor['id']}\n\nShare this link with people you know.")
+            elif text_value == "📋 Tasks":
+                tasks = BotTask.query.filter_by(bot_id=bot.id, active=True).order_by(BotTask.id.asc()).all()
+                if not tasks:
+                    created_bot_send(bot, chat_id, "There are no active tasks right now.")
+                else:
+                    for task in tasks:
+                        done = BotTaskCompletion.query.filter_by(bot_id=bot.id, task_id=task.id, telegram_id=int(actor["id"])).first()
+                        if done:
+                            created_bot_send(bot, chat_id, f"✅ {task.title}\nAlready completed.")
+                            continue
+                        buttons = []
+                        if task.link:
+                            buttons.append({"text": "Open Task", "url": task.link})
+                        buttons.append({"text": "Verify / Complete", "callback_data": f"task_done:{task.id}"})
+                        created_bot_send(bot, chat_id, f"📋 {task.title}\n\n{task.description}\n\nReward: {task.reward}", {"inline_keyboard": [buttons]})
+            elif text_value == "🎁 Bonus":
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
+                bonus = Decimal(str(current_settings.get("daily_bonus", "0")))
+                if not person or bonus <= 0:
+                    created_bot_send(bot, chat_id, "Daily bonus is not currently enabled.")
+                else:
+                    now = datetime.now(timezone.utc)
+                    last = person.last_bonus_at
+                    if last and last.tzinfo is None:
+                        last = last.replace(tzinfo=timezone.utc)
+                    if last and last.date() == now.date():
+                        created_bot_send(bot, chat_id, "You have already claimed today's bonus.")
+                    else:
+                        person.balance = (person.balance or Decimal("0")) + bonus
+                        person.last_bonus_at = now
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"🎁 Daily bonus claimed: {bonus} {current_settings.get('currency', 'NGN')}")
+            elif text_value == "🎟 Gift Code":
+                user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
+                if user_state_row:
+                    user_state_row.value = {"mode": "gift"}
+                else:
+                    db.session.add(AppSetting(key=user_state_key, value={"mode": "gift"}))
+                db.session.commit()
+                created_bot_send(bot, chat_id, "Send your gift code.")
+            elif text_value == "💬 Support":
+                user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
+                if user_state_row:
+                    user_state_row.value = {"mode": "support"}
+                else:
+                    db.session.add(AppSetting(key=user_state_key, value={"mode": "support"}))
+                db.session.commit()
+                created_bot_send(bot, chat_id, "Send your support message.")
+            elif text_value == "✉️ Owner's Chat":
+                if bot.owner.username:
+                    created_bot_send(bot, chat_id, f"Contact the bot owner: https://t.me/{bot.owner.username}")
+                else:
+                    created_bot_send(bot, chat_id, "The owner has not set a Telegram username.")
+            elif text_value == "💸 Withdraw":
+                person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
+                if not person:
+                    created_bot_send(bot, chat_id, "Send /start to complete registration first.")
+                else:
+                    required = int(current_settings.get("required_tasks_before_withdrawal", 0))
+                    completed_count = BotTaskCompletion.query.filter_by(bot_id=bot.id, telegram_id=person.telegram_id).count()
+                    if completed_count < required:
+                        created_bot_send(bot, chat_id, f"Complete at least {required} tasks before requesting a withdrawal. You have completed {completed_count}.")
+                    else:
+                        user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
+                        if user_state_row:
+                            user_state_row.value = {"mode": "withdraw_amount"}
+                        else:
+                            db.session.add(AppSetting(key=user_state_key, value={"mode": "withdraw_amount"}))
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Your balance is {person.balance} {current_settings.get('currency', 'NGN')}. Send the amount you want to withdraw.")
             elif text_value == "👤 Account":
                 person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"]), verified=True).first()
                 if not person:
