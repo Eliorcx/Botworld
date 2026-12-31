@@ -110,7 +110,7 @@ class BotProcessedUpdate(db.Model):
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
     update_id = db.Column(db.BigInteger, nullable=False)
     status = db.Column(db.String(20), nullable=False, default="processing")
-    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     processed_at = db.Column(db.DateTime(timezone=True))
     __table_args__ = (db.UniqueConstraint("bot_id", "update_id", name="uq_bot_processed_update"),)
 
