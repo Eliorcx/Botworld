@@ -951,7 +951,10 @@ def create_community_message(user):
         reply_to = db.session.get(CommunityMessage, int(reply_to_id))
         if not reply_to:
             return jsonify({"ok": False, "error": "The message you are replying to was not found."}), 404
-    item = CommunityMessage(user_id=user.id, message=message, reply_to_id=reply_to.id if reply_to else None)
+    message_type = "sticker" if data.get("message_type") == "sticker" else "text"
+    if message_type == "sticker" and len(message) > 12:
+        return jsonify({"ok": False, "error": "Invalid sticker."}), 400
+    item = CommunityMessage(user_id=user.id, message=message, reply_to_id=reply_to.id if reply_to else None, message_type=message_type)
     db.session.add(item)
     db.session.commit()
     return jsonify({"ok": True, "id": item.id})
