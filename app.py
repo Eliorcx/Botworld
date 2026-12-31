@@ -1434,10 +1434,16 @@ def apply_generated_bot_config(project, owner_id, generated):
         db.session.add(config)
     settings = dict(config.settings or {})
     settings["welcome_message"] = str(generated.get("welcome_message") or f"Welcome to {bot.name}!")[:3000]
-    settings["daily_bonus"] = str(max(Decimal("0"), Decimal(str(generated.get("daily_bonus", "0")))))
-    settings["referral_reward"] = str(max(Decimal("0"), Decimal(str(generated.get("referral_reward", "0")))))
-    settings["minimum_withdrawal"] = str(max(Decimal("0"), Decimal(str(generated.get("minimum_withdrawal", "0")))))
-    settings["maximum_withdrawal"] = str(max(Decimal("0"), Decimal(str(generated.get("maximum_withdrawal", "0")))))
+    numeric_settings = {}
+    for key in ("daily_bonus", "referral_reward", "minimum_withdrawal", "maximum_withdrawal"):
+        number = Decimal(str(generated.get(key, "0")))
+        if not number.is_finite() or number < 0:
+            raise ValueError("invalid_numeric_setting")
+        numeric_settings[key] = number
+    if numeric_settings["maximum_withdrawal"] > 0 and numeric_settings["maximum_withdrawal"] < numeric_settings["minimum_withdrawal"]:
+        raise ValueError("invalid_withdrawal_range")
+    for key, number in numeric_settings.items():
+        settings[key] = str(number)
     settings["required_tasks_before_withdrawal"] = max(0, int(generated.get("required_tasks_before_withdrawal", 0)))
     settings["currency"] = settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")
     custom_menu = generated.get("custom_menu") or []
@@ -1455,7 +1461,9 @@ def apply_generated_bot_config(project, owner_id, generated):
         title = str(item.get("title", "")).strip()[:150]
         if not title:
             continue
-        reward = max(Decimal("0"), Decimal(str(item.get("reward", "0"))))
+        reward = Decimal(str(item.get("reward", "0")))
+        if not reward.is_finite() or reward < 0:
+            raise ValueError("invalid_task_reward")
         link = str(item.get("link", "")).strip()[:1000]
         if link and not (link.startswith("https://") or re.fullmatch(r"@[A-Za-z0-9_]{5,32}", link)):
             link = ""
