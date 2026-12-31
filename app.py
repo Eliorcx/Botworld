@@ -1758,7 +1758,8 @@ def created_bot_webhook(bot_id):
                 if not person:
                     created_bot_send(bot, chat_id, "Send /start to complete verification.")
                 else:
-                    created_bot_send(bot, chat_id, f"👤 ACCOUNT\n\nName: {person.first_name or 'User'}\nUsername: @{person.username or 'Not set'}\nBalance: {person.balance}")
+                    currency = current_settings.get("currency") or os.getenv("DEFAULT_CURRENCY", "NGN")
+                    created_bot_send(bot, chat_id, f"👤 ACCOUNT\n\nName: {person.first_name or 'User'}\nUsername: @{person.username or 'Not set'}\nBalance: {person.balance} {currency}")
             elif text_value == "📊 Statistics":
                 count = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
                 created_bot_send(bot, chat_id, f"📊 BOT STATISTICS\n\nRegistered users: {count}")
