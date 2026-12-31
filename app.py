@@ -1297,8 +1297,36 @@ def get_ai_project(user, project_id):
     return jsonify({
         "ok": True,
         "project": {"id": project.id, "name": project.name, "project_type": project.project_type, "status": project.status, "bot_id": project.bot_id},
-        "messages": [{"role": item.role, "content": item.content, "created_at": item.created_at.isoformat()} for item in messages],
+        "messages": [{
+            "role": item.role,
+            "content": item.content,
+            "created_at": item.created_at.isoformat(),
+            "attachment": ({
+                "id": item.attachment.id,
+                "file_name": item.attachment.file_name,
+                "mime_type": item.attachment.mime_type,
+            } if item.attachment_id and db.session.get(AIProjectAttachment, item.attachment_id) else None),
+        } for item in messages],
     })
+
+
+@app.get("/api/ai/projects/<int:project_id>/attachments/<int:attachment_id>")
+@require_user
+def get_ai_project_attachment(user, project_id, attachment_id):
+    project = AIProject.query.filter_by(id=project_id, user_id=user.id).first()
+    if not project:
+        return jsonify({"ok": False, "error": "Project not found."}), 404
+    attachment = AIProjectAttachment.query.filter_by(
+        id=attachment_id,
+        project_id=project.id,
+        user_id=user.id,
+    ).first()
+    if not attachment:
+        return jsonify({"ok": False, "error": "Attachment not found."}), 404
+    response = Response(attachment.data, mimetype=attachment.mime_type)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.get("/api/ai/projects/<int:project_id>/artifacts")
