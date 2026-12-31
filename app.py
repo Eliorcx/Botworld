@@ -1282,6 +1282,33 @@ def created_bot_webhook(bot_id):
                     else:
                         for channel in channels:
                             created_bot_send(bot, chat_id, channel, {"inline_keyboard": [[{"text": "🗑 Remove", "callback_data": f"channel_remove:{key}:{channel}"}]]})
+                elif action == "configuration":
+                    created_bot_send(bot, chat_id, "🔧 CONFIGURATION", {"inline_keyboard": [
+                        [{"text": "✏️ Set Welcome Message", "callback_data": "created_admin:config_welcome"}],
+                        [{"text": "♻️ Reset Welcome Message", "callback_data": "created_admin:config_reset_welcome"}],
+                        [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
+                    ]})
+                elif action == "config_welcome":
+                    settings["admin_state"] = {"type": "config_welcome"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the new welcome message. It will be shown after a user passes the required checks.")
+                elif action == "config_reset_welcome":
+                    settings.pop("welcome_message", None)
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Welcome message reset to the default.")
+                elif action == "statistics":
+                    total_users = BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
+                    task_count = BotTask.query.filter_by(bot_id=bot.id, active=True).count()
+                    pending_withdrawals = BotWithdrawal.query.filter_by(bot_id=bot.id, status="pending").count()
+                    approved_withdrawals = BotWithdrawal.query.filter_by(bot_id=bot.id, status="approved").count()
+                    created_bot_send(bot, chat_id, f"📊 BOT STATISTICS\n\nRegistered Users: {total_users}\nActive Tasks: {task_count}\nPending Withdrawals: {pending_withdrawals}\nApproved Withdrawals: {approved_withdrawals}")
+                elif action == "broadcast":
+                    settings["admin_state"] = {"type": "broadcast_text"}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send the text broadcast. It will be delivered to verified users of this bot.")
                 elif action in ("earning", "withdrawal", "channels", "admins", "configuration", "statistics", "broadcast"):
                     labels = {
                         "earning": "EARNING SETTINGS",
@@ -1363,6 +1390,28 @@ def created_bot_webhook(bot_id):
                     config.settings = current_settings
                     db.session.commit()
                     created_bot_send(bot, chat_id, f"Channel {channel_value} added successfully.")
+                    return jsonify({"ok": True})
+                if admin_state.get("type") == "config_welcome":
+                    current_settings["welcome_message"] = text_value[:3000]
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Welcome message saved.")
+                    return jsonify({"ok": True})
+                if admin_state.get("type") == "broadcast_text":
+                    current_settings.pop("admin_state", None)
+                    config.settings = current_settings
+                    db.session.commit()
+                    members = BotMember.query.filter_by(bot_id=bot.id, verified=True).all()
+                    sent = 0
+                    failed = 0
+                    for recipient in members:
+                        try:
+                            created_bot_send(bot, recipient.telegram_id, text_value[:3500])
+                            sent += 1
+                        except Exception:
+                            failed += 1
+                    created_bot_send(bot, chat_id, f"Broadcast complete. Sent: {sent}. Failed: {failed}.")
                     return jsonify({"ok": True})
                 if admin_state.get("type") == "support_reply":
                     target_id = int(admin_state.get("target_id", 0))
@@ -1562,7 +1611,8 @@ def created_bot_webhook(bot_id):
                     else:
                         created_bot_send(bot, chat_id, "Device verification is enabled, but the Mini App URL is not configured. Contact the bot owner.")
                 else:
-                    created_bot_send(bot, chat_id, f"Welcome to {bot.name}! Choose an option:", created_bot_menu())
+                    welcome_text = current_settings.get("welcome_message") or f"Welcome to {bot.name}! Choose an option:"
+                    created_bot_send(bot, chat_id, welcome_text, created_bot_menu())
             elif text_value == "/admin":
                 if not is_created_bot_admin(bot, actor["id"]):
                     created_bot_send(bot, chat_id, "This admin panel is only available to the bot owner and approved admins.")
