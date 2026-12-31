@@ -773,7 +773,7 @@ async function loadCurrentAIProject() {
   try {
     const data = await api("/api/ai/projects/" + activeProjectId);
     const connectBox = document.getElementById("aiBotConnect");
-    if (connectBox) connectBox.classList.toggle("hidden", !["telegram_bot", "mini_app"].includes(data.project.project_type));
+    if (connectBox) connectBox.classList.toggle("hidden", !["telegram_bot", "mini_app"].includes(data.project.project_type) || !!data.project.bot_id);
     const botBuildBox = document.getElementById("aiBotBuild");
     if (botBuildBox) botBuildBox.classList.toggle("hidden", data.project.project_type !== "telegram_bot" || !data.project.bot_id);
     const websiteBuildBox = document.getElementById("aiWebsiteBuild");
