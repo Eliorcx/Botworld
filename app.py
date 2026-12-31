@@ -1474,6 +1474,18 @@ def created_bot_webhook(bot_id):
             user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
             user_state = user_state_row.value if user_state_row and isinstance(user_state_row.value, dict) else None
             if text_value.startswith("/start"):
+                start_parts = text_value.split(maxsplit=1)
+                if len(start_parts) == 2:
+                    try:
+                        referrer_id = int(start_parts[1])
+                        if referrer_id != int(actor["id"]):
+                            referral_key = f"bot_referral_pending:{bot.id}:{actor['id']}"
+                            referral_row = AppSetting.query.filter_by(key=referral_key).first()
+                            if not referral_row:
+                                db.session.add(AppSetting(key=referral_key, value=referrer_id))
+                                db.session.commit()
+                    except ValueError:
+                        pass
                 missing_channels = created_bot_missing_channels(bot, actor["id"], current_settings)
                 if missing_channels:
                     created_bot_send(
@@ -1489,8 +1501,9 @@ def created_bot_webhook(bot_id):
                 person.username = actor.get("username")
                 person.first_name = actor.get("first_name")
                 person.verified = True
+                attach_pending_referral(bot, person)
                 db.session.commit()
-                if current_settings.get("device_verification") and not person.device_verified:
+                if (current_settings.get("device_verification") or person.referred_by) and not person.device_verified:
                     device_url = f"{MINI_APP_URL.rstrip('/')}/device/{bot.id}" if MINI_APP_URL else ""
                     if device_url:
                         created_bot_send(bot, chat_id, "Channel membership verified. Complete device verification to continue.", {"inline_keyboard": [[{"text": "🔐 Verify This Device", "web_app": {"url": device_url}}]]})
