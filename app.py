@@ -451,7 +451,9 @@ def bot_to_dict(bot):
         "username": bot.username,
         "active": bot.active,
         "created_at": bot.created_at.isoformat(),
-        "deleted": bot.deleted
+        "deleted": bot.deleted,
+        "created_at": bot.created_at.isoformat() if bot.created_at else None,
+        "total_users": BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
     }
 
 
@@ -597,6 +599,41 @@ def dashboard(user):
     })
 
 
+@app.get("/api/stats")
+@require_user
+def platform_statistics(user):
+    return jsonify({
+        "ok": True,
+        "total_users": User.query.count(),
+        "total_bots": CreatedBot.query.filter_by(deleted=False).count(),
+        "deleted_bots": CreatedBot.query.filter_by(deleted=True).count(),
+        "active_bots": CreatedBot.query.filter_by(deleted=False, active=True).count(),
+        "premium_users": User.query.filter(User.premium_until > utcnow()).count(),
+        "created_by": "BOT WORLD",
+    })
+
+
+@app.get("/api/premium")
+@require_user
+def premium_details(user):
+    expiry = user.premium_until
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return jsonify({
+        "ok": True,
+        "active": user.is_premium,
+        "activated_at": None,
+        "expires_at": expiry.isoformat() if expiry else None,
+        "contact_url": "https://t.me/Elior_plus",
+        "features": [
+            "Unlimited bot creation",
+            "No watermark",
+            "Customizable statistics",
+            "No channel restrictions",
+        ],
+    })
+
+
 # --------------------------------------------------
 # MY BOTS
 # --------------------------------------------------
@@ -696,6 +733,24 @@ def connect_bot(user):
     })
 
 
+@app.post("/api/bots/<int:bot_id>/token")
+@require_user
+def reveal_bot_token(user, bot_id):
+    bot = CreatedBot.query.filter_by(
+        id=bot_id,
+        owner_id=user.id,
+        deleted=False
+    ).first()
+    if not bot:
+        return jsonify({"ok": False, "error": "Bot not found."}), 404
+    try:
+        token = decrypt_token(bot.encrypted_token)
+    except ValueError:
+        return jsonify({"ok": False, "error": "The stored token could not be decrypted."}), 500
+    app.logger.info("Bot token revealed by owner user_id=%s bot_id=%s", user.id, bot.id)
+    return jsonify({"ok": True, "token": token})
+
+
 @app.post("/api/bots/<int:bot_id>/toggle")
 @require_user
 def toggle_bot(user, bot_id):
@@ -775,7 +830,8 @@ def search_bot(user):
             "username": bot.username,
             "created_by": bot.owner.username or bot.owner.special_id,
             "created_at": bot.created_at.isoformat(),
-            "active": bot.active
+            "active": bot.active,
+            "total_users": BotMember.query.filter_by(bot_id=bot.id, verified=True).count()
         }
     })
 
