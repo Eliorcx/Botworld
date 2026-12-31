@@ -173,6 +173,13 @@ footer{text-align:center;color:#777f9c;font-size:12px;padding:25px}
   <div class="hero"><h1>BOT WORLD Community</h1><p class="muted">Shared community chat.</p></div>
   <div class="card"><div id="communityMessages" class="muted">Community chat is being prepared.</div></div>
   <div class="card">
+    <div class="row">
+      <button class="secondary" onclick="sendCommunitySticker('😀')">😀</button>
+      <button class="secondary" onclick="sendCommunitySticker('🎉')">🎉</button>
+      <button class="secondary" onclick="sendCommunitySticker('❤️')">❤️</button>
+      <button class="secondary" onclick="sendCommunitySticker('🔥')">🔥</button>
+      <button class="secondary" onclick="sendCommunitySticker('👏')">👏</button>
+    </div>
     <textarea id="communityInput" placeholder="Write a community message…"></textarea>
     <button class="primary" onclick="sendCommunityMessage()">Send Message</button>
   </div>
@@ -692,6 +699,7 @@ async function loadCommunityMessages() {
       author.textContent = item.user + " ";
       const body = document.createElement("div");
       body.textContent = item.message;
+      if (item.message_type === "sticker") body.style.fontSize = "2rem";
       const time = document.createElement("small");
       time.className = "muted";
       time.textContent = new Date(item.created_at).toLocaleString();
@@ -707,6 +715,16 @@ async function loadCommunityMessages() {
       box.append(card);
     });
   } catch (error) { box.textContent = error.message; }
+}
+
+async function sendCommunitySticker(emoji) {
+  try {
+    await api("/api/community/messages", {
+      method:"POST",
+      body:JSON.stringify({message:emoji, message_type:"sticker"})
+    });
+    await loadCommunityMessages();
+  } catch (error) { toast(error.message); }
 }
 
 async function sendCommunityMessage() {
