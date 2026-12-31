@@ -312,6 +312,29 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def receive_bot_token(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.user_data.get("awaiting_support_message"):
+        context.user_data.pop("awaiting_support_message", None)
+        message_text = (update.message.text or "").strip()
+        if not message_text or len(message_text) > 4000:
+            await update.message.reply_text("Please send a support message of up to 4000 characters.")
+            return
+        with app.app_context():
+            user = get_or_create_user(update.effective_user)
+            support_message = SupportMessage(user_id=user.id, message=message_text)
+            db.session.add(support_message)
+            db.session.commit()
+            message_id = support_message.id
+        await update.message.reply_text("Your support message has been sent to BOT WORLD Support.")
+        if OWNER_ID:
+            try:
+                await context.bot.send_message(
+                    chat_id=int(OWNER_ID),
+                    text=f"💬 New support message #{message_id}\\nFrom: {user.special_id}\\nTelegram ID: {user.telegram_id}\\n\\n{message_text[:3500]}",
+                )
+            except TelegramError:
+                pass
+        return
+
     if context.user_data.get("awaiting_appeal"):
         context.user_data.pop("awaiting_appeal", None)
         with app.app_context():
