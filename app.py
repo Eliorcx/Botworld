@@ -107,11 +107,58 @@ class BotMember(db.Model):
     first_name = db.Column(db.String(150))
     balance = db.Column(db.Numeric(18, 2), default=0)
     verified = db.Column(db.Boolean, default=False)
+    referred_by = db.Column(db.BigInteger)
+    last_bonus_at = db.Column(db.DateTime(timezone=True))
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
     )
     __table_args__ = (db.UniqueConstraint("bot_id", "telegram_id", name="uq_bot_member_identity"),)
+
+
+class BotTask(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    title = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, default="")
+    link = db.Column(db.String(1000), default="")
+    reward = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    success_message = db.Column(db.String(500), default="Task completed successfully.")
+    task_type = db.Column(db.String(20), default="link")
+    active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class BotTaskCompletion(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    task_id = db.Column(db.Integer, db.ForeignKey("bot_task.id"), nullable=False)
+    telegram_id = db.Column(db.BigInteger, nullable=False)
+    reward = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    completed_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (db.UniqueConstraint("bot_id", "task_id", "telegram_id", name="uq_bot_task_completion"),)
+
+
+class BotWithdrawal(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    telegram_id = db.Column(db.BigInteger, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    currency = db.Column(db.String(12), nullable=False)
+    details = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), default="pending")
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class BotGiftCode(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False)
+    code = db.Column(db.String(80), nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    max_uses = db.Column(db.Integer, default=1)
+    uses = db.Column(db.Integer, default=0)
+    active = db.Column(db.Boolean, default=True)
+    __table_args__ = (db.UniqueConstraint("bot_id", "code", name="uq_bot_gift_code"),)
 
 
 class BotConfiguration(db.Model):
