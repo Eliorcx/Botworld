@@ -1,6 +1,9 @@
 import os
 import re
 import json
+import shutil
+import subprocess
+import tempfile
 import base64
 import hmac
 import hashlib
