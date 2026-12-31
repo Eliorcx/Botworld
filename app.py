@@ -905,6 +905,29 @@ def created_bot_menu():
     }
 
 
+def created_bot_missing_channels(bot, telegram_id, settings):
+    channels = ["@Elior_updates"] + list(settings.get("required_channels", []))
+    missing = []
+    for channel in channels:
+        try:
+            member = created_bot_api(bot, "getChatMember", {"chat_id": channel, "user_id": int(telegram_id)})
+            if member.get("status") in ("left", "kicked") or (member.get("status") == "restricted" and not member.get("is_member", False)):
+                missing.append(channel)
+        except Exception:
+            missing.append(channel)
+    return missing
+
+
+def created_bot_join_keyboard(channels):
+    rows = []
+    for channel in channels:
+        username = channel.lstrip("@")
+        url = channel if channel.startswith("https://t.me/") else f"https://t.me/{username}"
+        rows.append([{"text": f"Join {username}", "url": url}])
+    rows.append([{"text": "✅ I've Joined", "callback_data": "created_verify"}])
+    return {"inline_keyboard": rows}
+
+
 def created_bot_send(bot, chat_id, text, reply_markup=None):
     payload = {"chat_id": chat_id, "text": text}
     if reply_markup is not None:
@@ -1205,12 +1228,9 @@ def created_bot_webhook(bot_id):
                 telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id})
                 return jsonify({"ok": True})
             if data == "created_verify" and chat_id:
-                member = telegram_request(
-                    "getChatMember",
-                    token=decrypt_token(bot.encrypted_token),
-                    payload={"chat_id": "@Elior_updates", "user_id": int(actor["id"])},
-                )
-                if member.get("status") not in ("left", "kicked"):
+                current_settings = config.settings if config and isinstance(config.settings, dict) else {}
+                missing_channels = created_bot_missing_channels(bot, actor["id"], current_settings)
+                if not missing_channels:
                     person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
                     if not person:
                         person = BotMember(bot_id=bot.id, telegram_id=int(actor["id"]))
@@ -1219,7 +1239,6 @@ def created_bot_webhook(bot_id):
                     person.first_name = actor.get("first_name")
                     person.verified = True
                     db.session.commit()
-                    current_settings = config.settings if config and isinstance(config.settings, dict) else {}
                     if current_settings.get("device_verification") and not person.device_verified:
                         device_url = f"{MINI_APP_URL.rstrip('/')}/device/{bot.id}" if MINI_APP_URL else ""
                         if device_url:
@@ -1230,7 +1249,8 @@ def created_bot_webhook(bot_id):
                         created_bot_send(bot, chat_id, "Welcome! Your membership is verified. Choose an option:", created_bot_menu())
                     telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Membership verified."})
                 else:
-                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Please join the developer channel first.", "show_alert": True})
+                    created_bot_send(bot, chat_id, "Kindly join all required channels first.", created_bot_join_keyboard(missing_channels))
+                    telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Some channel memberships are still missing.", "show_alert": True})
             return jsonify({"ok": True})
 
         if message:
@@ -1425,19 +1445,12 @@ def created_bot_webhook(bot_id):
             user_state_row = AppSetting.query.filter_by(key=user_state_key).first()
             user_state = user_state_row.value if user_state_row and isinstance(user_state_row.value, dict) else None
             if text_value.startswith("/start"):
-                member_status = telegram_request(
-                    "getChatMember",
-                    token=decrypt_token(bot.encrypted_token),
-                    payload={"chat_id": "@Elior_updates", "user_id": int(actor["id"])},
-                )
-                if member_status.get("status") in ("left", "kicked"):
+                missing_channels = created_bot_missing_channels(bot, actor["id"], current_settings)
+                if missing_channels:
                     created_bot_send(
                         bot, chat_id,
-                        "📢 Kindly join our Developer Updates channel, then tap I've Joined.",
-                        {"inline_keyboard": [
-                            [{"text": "Join Developer Updates", "url": "https://t.me/Elior_updates"}],
-                            [{"text": "✅ I've Joined", "callback_data": "created_verify"}],
-                        ]},
+                        "📢 Kindly join all compulsory channels, then tap I've Joined.",
+                        created_bot_join_keyboard(missing_channels),
                     )
                     return jsonify({"ok": True})
                 person = BotMember.query.filter_by(bot_id=bot.id, telegram_id=int(actor["id"])).first()
