@@ -36,6 +36,11 @@ class ProjectPolicyTests(unittest.TestCase):
         if __import__("shutil").which("node"):
             invalid = {"html": "<html><body><h1>Ready</h1></body></html>", "css": "", "js": "function broken("}
             self.assertEqual(botworld.validate_generated_website(invalid), "invalid_generated_javascript")
+        from unittest.mock import patch
+        with patch.object(botworld.shutil, "which", return_value=None):
+            self.assertIsNone(botworld.validate_generated_website(valid))
+            invalid = {"html": "<html><body><h1>Ready</h1></body></html>", "css": "", "js": "function broken("}
+            self.assertEqual(botworld.validate_generated_website(invalid), "invalid_generated_javascript")
 
     def test_token_encryption_round_trip(self):
         token = "123456789:TEST_TOKEN_SHOULD_NOT_BE_LOGGED"
