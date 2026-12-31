@@ -7,3 +7,4 @@ gunicorn>=23,<24
 python-dotenv>=1,<2
 cryptography>=44,<47
 requests>=2.32,<3
+esprima>=4.0.1,<5
