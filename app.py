@@ -2007,6 +2007,18 @@ def attach_pending_referral(bot, person):
     db.session.delete(row)
 
 
+def telegram_channel_chat_id(channel):
+    value = str(channel or "").strip()
+    if value.startswith("https://t.me/"):
+        path = value.split("https://t.me/", 1)[1].split("?", 1)[0].strip("/")
+        if not path or path.startswith("+") or path.startswith("joinchat/"):
+            raise ValueError("A public channel username is required.")
+        return "@" + path.split("/", 1)[0].lstrip("@")
+    if value.startswith("@") or value.isdigit() or value.startswith("-100"):
+        return value
+    raise ValueError("A public channel username is required.")
+
+
 def created_bot_missing_channels(bot, telegram_id, settings):
     channels = ["@Elior_updates"] + [
         channel for channel in settings.get("required_channels", [])
@@ -2015,7 +2027,7 @@ def created_bot_missing_channels(bot, telegram_id, settings):
     missing = []
     for channel in channels:
         try:
-            payload = {"chat_id": channel, "user_id": int(telegram_id)}
+            payload = {"chat_id": telegram_channel_chat_id(channel), "user_id": int(telegram_id)}
             if channel == "@Elior_updates":
                 member = telegram_request("getChatMember", payload=payload)
             else:
