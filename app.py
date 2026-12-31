@@ -325,14 +325,21 @@ def enforce_user_plan(user):
     overflow_row = AppSetting.query.filter_by(key=key).first()
     if user.is_premium:
         if overflow_row and isinstance(overflow_row.value, list):
+            still_stopped = []
             for bot_id in overflow_row.value:
                 bot = CreatedBot.query.filter_by(id=int(bot_id), owner_id=user.id, deleted=False).first()
                 if bot:
                     try:
-                        configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
+                        started = configure_created_bot_webhook(bot, decrypt_token(bot.encrypted_token))
                     except Exception:
+                        started = False
+                    if not started:
                         bot.active = False
-            db.session.delete(overflow_row)
+                        still_stopped.append(bot.id)
+            if still_stopped:
+                overflow_row.value = still_stopped
+            else:
+                db.session.delete(overflow_row)
             db.session.commit()
         return
     active_bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False, active=True).order_by(CreatedBot.created_at.asc(), CreatedBot.id.asc()).all()
