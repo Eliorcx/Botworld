@@ -1102,6 +1102,16 @@ def created_bot_webhook(bot_id):
                 created_bot_send(bot, chat_id, f"{task.success_message}\nReward added: {task.reward}")
                 telegram_request("answerCallbackQuery", token=decrypt_token(bot.encrypted_token), payload={"callback_query_id": callback_id, "text": "Task completed."})
                 return jsonify({"ok": True})
+            if data.startswith("gift_deactivate:"):
+                if not is_created_bot_admin(bot, actor.get("id", 0)):
+                    return jsonify({"ok": True})
+                gift_id = int(data.split(":", 1)[1])
+                gift = BotGiftCode.query.filter_by(id=gift_id, bot_id=bot.id).first()
+                if gift:
+                    gift.active = False
+                    db.session.commit()
+                created_bot_send(bot, chat_id, "Gift code deactivated.")
+                return jsonify({"ok": True})
             if data.startswith("channel_remove:"):
                 if not is_created_bot_admin(bot, actor.get("id", 0)):
                     return jsonify({"ok": True})
@@ -1258,6 +1268,8 @@ def created_bot_webhook(bot_id):
                         [{"text": "Maximum Withdrawal", "callback_data": "created_admin:earning_max"}],
                         [{"text": "Add Balance", "callback_data": "created_admin:balance_add"}],
                         [{"text": "Deduct Balance", "callback_data": "created_admin:balance_deduct"}],
+                        [{"text": "🎟 Create Gift Code", "callback_data": "created_admin:gift_create"}],
+                        [{"text": "📂 View Gift Codes", "callback_data": "created_admin:gift_list"}],
                         [{"text": "⬅️ Back", "callback_data": "created_admin:home"}],
                     ]})
                 elif action in ("earning_referral", "earning_bonus", "earning_min", "earning_max"):
@@ -1277,6 +1289,18 @@ def created_bot_webhook(bot_id):
                     config.settings = settings
                     db.session.commit()
                     created_bot_send(bot, chat_id, "Send the user's Telegram ID.")
+                elif action == "gift_create":
+                    settings["admin_state"] = {"type": "gift_create", "step": "code", "data": {}}
+                    config.settings = settings
+                    db.session.commit()
+                    created_bot_send(bot, chat_id, "Send a new gift code (3–40 letters, numbers, _ or -).")
+                elif action == "gift_list":
+                    gifts = BotGiftCode.query.filter_by(bot_id=bot.id, active=True).order_by(BotGiftCode.id.desc()).all()
+                    if not gifts:
+                        created_bot_send(bot, chat_id, "No active gift codes.")
+                    else:
+                        for gift in gifts:
+                            created_bot_send(bot, chat_id, f"🎟 {gift.code}\nValue: {gift.amount}\nUses: {gift.uses}/{gift.max_uses}", {"inline_keyboard": [[{"text": "Deactivate", "callback_data": f"gift_deactivate:{gift.id}"}]]})
                 elif action == "task_auto_verify":
                     if not bot.owner.is_premium:
                         created_bot_send(bot, chat_id, "Premium is required for Telegram channel Auto Verify.")
@@ -1408,6 +1432,49 @@ def created_bot_webhook(bot_id):
             if admin_state:
                 step = admin_state.get("step")
                 state_data = admin_state.setdefault("data", {})
+                if admin_state.get("type") == "gift_create":
+                    gift_data = admin_state.setdefault("data", {})
+                    step = admin_state.get("step")
+                    if step == "code":
+                        code = text_value.upper()
+                        if not re.fullmatch(r"[A-Z0-9_-]{3,40}", code):
+                            created_bot_send(bot, chat_id, "Use 3–40 letters, numbers, _ or -.")
+                            return jsonify({"ok": True})
+                        if BotGiftCode.query.filter_by(bot_id=bot.id, code=code).first():
+                            created_bot_send(bot, chat_id, "That gift code already exists. Send a different code.")
+                            return jsonify({"ok": True})
+                        gift_data["code"] = code
+                        admin_state["step"] = "amount"
+                        created_bot_send(bot, chat_id, "Send the gift code value (0 or more).")
+                    elif step == "amount":
+                        try:
+                            amount = Decimal(text_value)
+                            if not amount.is_finite() or amount < 0:
+                                raise InvalidOperation()
+                        except (InvalidOperation, ValueError):
+                            created_bot_send(bot, chat_id, "Send a valid value of 0 or more.")
+                            return jsonify({"ok": True})
+                        gift_data["amount"] = str(amount)
+                        admin_state["step"] = "uses"
+                        created_bot_send(bot, chat_id, "Send the maximum number of times this code can be redeemed.")
+                    elif step == "uses":
+                        try:
+                            max_uses = int(text_value)
+                            if max_uses < 1:
+                                raise ValueError()
+                        except ValueError:
+                            created_bot_send(bot, chat_id, "Send a whole number greater than zero.")
+                            return jsonify({"ok": True})
+                        gift = BotGiftCode(bot_id=bot.id, code=gift_data["code"], amount=Decimal(gift_data["amount"]), max_uses=max_uses)
+                        db.session.add(gift)
+                        current_settings.pop("admin_state", None)
+                        config.settings = current_settings
+                        db.session.commit()
+                        created_bot_send(bot, chat_id, f"Gift code created: {gift.code}\nValue: {gift.amount}\nMaximum uses: {gift.max_uses}")
+                        return jsonify({"ok": True})
+                    config.settings = current_settings
+                    db.session.commit()
+                    return jsonify({"ok": True})
                 if admin_state.get("type") == "channel_add":
                     channel_value = text_value.strip()
                     if channel_value.startswith("https://t.me/"):
