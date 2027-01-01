@@ -5001,9 +5001,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", text.strip()):
                 raise ValueError()
             amount = round(float(text.strip()), 2)
-            if amount <= 0 or amount >= 1000000000000: raise ValueError()
+            if amount < 0 or amount >= 1000000000000: raise ValueError()
         except ValueError:
-            await update.effective_message.reply_text("Enter a valid amount greater than zero.")
+            await update.effective_message.reply_text("Enter a valid reward amount (0 or greater).")
             return
         code = context.user_data.pop("earning_pending_gift_code", None)
         maximum = context.user_data.pop("earning_pending_gift_max", None)
@@ -5257,9 +5257,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         kind=state.rsplit("_",1)[1]
         try:
             value=float(text.replace(",","").replace("₦","").strip()) if kind=="amount" else int(text)
-            if value<=0 or value>=1000000000000: raise ValueError()
+            if value<0 or value>=1000000000000: raise ValueError()
         except (TypeError,ValueError):
-            await update.effective_message.reply_text("Enter a valid limit greater than zero. Zero is not allowed."); return
+            await update.effective_message.reply_text("Enter a valid limit (0 or greater). Set 0 to disable this daily limit."); return
         with flask_app.app_context():
             config=BotConfiguration.query.filter_by(bot_id=record_id).first()
             if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
