@@ -1479,7 +1479,6 @@ WITHDRAWAL_FORMATS = {
 }
 
 def withdrawal_settings_keyboard(settings, premium):
-    approval = bool(settings.get("approve_withdrawals"))
     rows = [
         [InlineKeyboardButton("🟢 Turn On Withdrawal", callback_data="user:wd:enable:on"),
          InlineKeyboardButton("🔴 Turn Off Withdrawal", callback_data="user:wd:enable:off")],
@@ -1491,9 +1490,6 @@ def withdrawal_settings_keyboard(settings, premium):
          InlineKeyboardButton("🗑 Remove Withdrawal Photo", callback_data="user:wd:photo:remove")],
         [InlineKeyboardButton("📝 Set Withdrawal Format", callback_data="user:wd:format")],
     ]
-    if premium:
-        rows.append([InlineKeyboardButton("🔴 Turn Off Approve Withdrawals" if approval else "🟢 Turn On Approve Withdrawals",
-                                          callback_data="user:wd:approval:" + ("off" if approval else "on"))])
     rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
     return InlineKeyboardMarkup(rows)
 
@@ -1508,7 +1504,6 @@ async def show_withdrawal_settings(message, context):
         "💳 WITHDRAWAL SETTINGS\n\n"
         f"Withdrawal: {withdrawal_state}\n"
         f"Withdrawal Account: {settings.get('payment_channel', {}).get('title', 'Not set') if isinstance(settings.get('payment_channel'), dict) else 'Not set'}\n"
-        f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') is not None else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') if settings.get('daily_withdrawal_count_limit') is not None else 'Not set'}",
         reply_markup=withdrawal_settings_keyboard(settings, premium))
