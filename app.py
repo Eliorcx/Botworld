@@ -66,6 +66,7 @@ class User(db.Model):
     first_name = db.Column(db.String(150))
     banned = db.Column(db.Boolean, default=False, nullable=False)
     premium_until = db.Column(db.DateTime(timezone=True))
+    premium_activated_by = db.Column(db.BigInteger)
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
@@ -682,7 +683,8 @@ def initialize_database():
         inspector = inspect(db.engine)
         migrations = {
             "user": {
-                "banned": "BOOLEAN NOT NULL DEFAULT FALSE"
+                "banned": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "premium_activated_by": "BIGINT"
             },
             "created_bot": {
                 "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
