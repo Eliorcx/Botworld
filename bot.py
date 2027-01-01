@@ -307,11 +307,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
     if data.startswith("earning:"):
         if not is_owner(uid):
-            await q.answer("Only the BOT WORLD owner can manage earning settings.", show_alert=True)
+            await q.message.reply_text("Only the BOT WORLD owner can manage earning settings.")
             return
         if data in ("earning:open", "earning:admin"):
             if data == "earning:admin":
-                await q.message.reply_text("👑 BOT WORLD ADMIN PANEL\\n\\nChoose an action below.", reply_markup=admin_kb())
+                await q.message.reply_text("👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.", reply_markup=admin_kb())
             else:
                 with flask_app.app_context():
                     await show_earning_settings(q.message)
@@ -327,6 +327,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             with flask_app.app_context():
                 code = db.session.get(GiftCode, int(code_id_text))
                 if code:
+                    GiftCodeRedemption.query.filter_by(gift_code_id=code.id).delete(synchronize_session=False)
                     db.session.delete(code)
                     db.session.commit()
                     result = f"✅ Gift code {code.code} deleted."
@@ -1098,7 +1099,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.session.commit()
         clear_flow(context)
         await update.effective_message.reply_text(
-            f"✅ Gift code created successfully.\\n\\nCode: {code}\\nMaximum users: {max_uses}\\nAmount per person: {child_money(amount)}",
+            f"✅ Gift code created successfully.\n\nCode: {code}\nMaximum users: {max_uses}\nAmount per person: {child_money(amount)}",
             reply_markup=admin_kb()
         )
         with flask_app.app_context():
@@ -1415,13 +1416,13 @@ def earning_settings_text(values):
     percent = values.get("withdrawal_percentage")
     daily = values.get("bonus_amount")
     return (
-        "💰 BOT WORLD EARNING SETTINGS\\n\\n"
-        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\\n"
-        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\\n"
-        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\\n"
-        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\\n"
-        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\\n"
-        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\\n\\n"
+        "💰 BOT WORLD EARNING SETTINGS\n\n"
+        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
+        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
+        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
+        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\n"
+        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\n"
+        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\n\n"
         "These earning settings apply to all created bots."
     )
 
@@ -1452,7 +1453,7 @@ async def show_gift_codes(message):
     codes = GiftCode.query.order_by(GiftCode.created_at.desc()).limit(30).all()
     if not codes:
         await message.reply_text(
-            "🎟 GIFT CODES\\n\\nNo gift codes have been created yet.",
+            "🎟 GIFT CODES\n\nNo gift codes have been created yet.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")]])
         )
         return
@@ -1461,14 +1462,14 @@ async def show_gift_codes(message):
     for code in codes:
         used = GiftCodeRedemption.query.filter_by(gift_code_id=code.id).count()
         sections.append(
-            f"🎟 {code.code}\\n"
-            f"Amount: {child_money(code.amount)}\\n"
+            f"🎟 {code.code}\n"
+            f"Amount: {child_money(code.amount)}\n"
             f"Used: {used}/{code.max_uses}"
         )
         rows.append([InlineKeyboardButton(f"🗑 Delete {code.code}", callback_data=f"earning:gift:delete:{code.id}")])
     rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")])
     await message.reply_text(
-        "🎟 GIFT CODES\\n\\n" + "\\n\\n────────────\\n\\n".join(sections),
+        "🎟 GIFT CODES\n\n" + "\n\n────────────\n\n".join(sections),
         reply_markup=InlineKeyboardMarkup(rows)
     )
 
@@ -2788,7 +2789,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reward = gift.amount
                 db.session.commit()
             await update.effective_message.reply_text(
-                f"🎉 GIFT CODE REDEEMED\\n\\nCode: {code_text}\\nAmount added: {child_money(reward)}",
+                f"🎉 GIFT CODE REDEEMED\n\nCode: {code_text}\nAmount added: {child_money(reward)}",
                 reply_markup=child_user_keyboard()
             )
         except ValueError as exc:
