@@ -1928,6 +1928,8 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
         context.user_data["child_main_menu_message_id"] = sent_menu.message_id
         context.user_data["child_main_menu_chat_id"] = sent_menu.chat_id
         context.user_data["child_main_menu_style"] = style
+        context.user_data["child_last_bot_message_id"] = sent_menu.message_id
+        context.user_data["child_last_bot_chat_id"] = sent_menu.chat_id
     if record_id is not None and telegram_user is not None:
         with flask_app.app_context():
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=telegram_user.id).first()
