@@ -507,16 +507,25 @@ def miniapp_verify_page(ticket):
  webApp.ready();webApp.expand();
  if(!webApp.initData){fail("Telegram did not provide a signed account session. Reopen verification from the bot.");return;}
  let finished=false;
- const animation=(async()=>{do{for(let i=0;i<letters.length;i++){letters.forEach((letter,index)=>letter.classList.toggle("done",index<=i));status.textContent="Verifying… "+letters.slice(0,i+1).map(letter=>letter.textContent).join("");await delay(650);}}while(!finished);})();
+ async function runVerificationAnimation(){
+   for(let i=0;i<letters.length;i++){
+     letters.forEach((letter,index)=>letter.classList.toggle("done",index<=i));
+     status.textContent="Checking Telegram identity… "+letters.slice(0,i+1).map(letter=>letter.textContent).join("");
+     await delay(650);
+   }
+ }
  try{
+   // Finish the visible checking sequence before submitting the signed identity.
+   // Telegram's Continue message is sent only after server-side verification.
+   await runVerificationAnimation();
+   status.textContent="Confirming verification with BOT WORLD…";
    const response=await fetch("/api/miniapp/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:ticket,init_data:webApp.initData})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok||!data.ok)throw new Error(data.error||"Verification failed.");
-   finished=true;await animation;
    letters.forEach(letter=>letter.classList.add("done"));
-   card.classList.add("success");heading.textContent="VERIFIED";message.textContent="Your Telegram account has been verified successfully.";status.textContent="Verification complete";
+   card.classList.add("success");heading.textContent="VERIFIED";message.textContent="Your Telegram account has been verified successfully.";status.textContent="Verification complete. Return to Telegram and tap Continue to Bot.";
    await delay(1800);webApp.close();
- }catch(error){finished=true;await animation;fail(error.message||"Verification failed. Please try again.");}
+ }catch(error){fail(error.message||"Verification failed. Please try again.");}
 })();
 </script></body></html>"""
     return page.replace("__TICKET__", safe_ticket), 200
