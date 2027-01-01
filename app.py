@@ -930,7 +930,13 @@ def initialize_database():
             },
             "bot_user": {
                 "channel_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
-                "identity_verified": "BOOLEAN NOT NULL DEFAULT FALSE"
+                "identity_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "menu_message_id": "BIGINT",
+                "menu_chat_id": "BIGINT"
+            },
+            "bot_withdrawal": {
+                "admin_message_id": "BIGINT",
+                "admin_chat_id": "BIGINT"
             },
             "gift_code_redemption": {
                 "telegram_id": "BIGINT"
