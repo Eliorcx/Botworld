@@ -1471,8 +1471,8 @@ async def show_withdrawal_settings(message, context):
         reply_markup=withdrawal_settings_keyboard(settings, premium))
 
 def withdrawal_format_text(status, page, context):
-    sample = {"name":"John Doe","user_id":"123456789","amount":"₦5,000.00","fee":"₦100.00",
-      "net_amount":"₦4,900.00","wallet":"Bank Name, Account Number","date":"01 January 2027",
+    sample = {"name":"John Doe","user_id":"123456789","amount":child_money(5000),"fee":child_money(100),
+      "net_amount":child_money(4900),"wallet":"Bank Name, Account Number","date":"01 January 2027",
       "created_by":"@Bot_worldx_bot",
       "transaction_id":"WD-10001","reason":"Invalid payment details"}
     return WITHDRAWAL_FORMATS[status][page].format(**sample)
@@ -4517,7 +4517,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         from decimal import Decimal, InvalidOperation
         try:
-            amount = Decimal(text.replace(",", "").replace("₦", "").strip()).quantize(Decimal("0.01"))
+            amount = Decimal(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()).quantize(Decimal("0.01"))
             if not amount.is_finite() or amount <= 0:
                 raise InvalidOperation()
         except (InvalidOperation, ValueError):
@@ -4598,7 +4598,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         key = state.split(":", 1)[1]
         try:
-            value = float(text.replace(",", "").replace("₦", "").replace("%", "").strip())
+            value = float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").replace("%", "").strip())
             if not (value >= 0 and value < float("inf")) or (key == "withdrawal_percentage" and value > 100):
                 raise ValueError()
         except (TypeError, ValueError):
@@ -4664,7 +4664,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("child_state", None)
             return
         try:
-            amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+            amount = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
             if amount <= 0 or amount >= 1000000000000: raise ValueError()
         except ValueError:
             await update.effective_message.reply_text("Enter a valid amount greater than zero.")
@@ -4729,7 +4729,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if state.endswith("_reward"):
             try:
-                reward = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+                reward = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
                 if reward < 0 or reward >= 1000000000000:
                     raise ValueError()
             except ValueError:
@@ -4948,7 +4948,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if state == "withdraw_amount":
         try:
-            amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+            amount = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
             if amount <= 0:
                 raise ValueError()
         except ValueError:
