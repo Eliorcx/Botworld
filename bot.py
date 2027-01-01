@@ -939,11 +939,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
                 db.session.add(SupportMessage(user_id=user.id, message=text))
-                queued = InboxMessage(user_id=user.id, category="support", message=text, status="open")
+                queued = InboxMessage(user_id=user.id, category="support", message=text, status="active")
                 db.session.add(queued)
                 db.session.commit()
                 queued_id = queued.id
-            await notify_owner_of_inbox_item(context, queued_id)
+            # Support requests are delivered independently so one unanswered
+            # report never blocks another user's request.
+            await show_inbox_item(context.bot, int(OWNER_ID), queued_id)
             await update.effective_message.reply_text(
                 "📩 Your message has been sent to our admin for review. We’ll get back to you as soon as possible.",
                 reply_markup=main_kb()
