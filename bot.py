@@ -2082,7 +2082,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await show_child_balance_settings(q.message)
         return
 
-    if data.startswith("user:balance:"):
+    if data.startswith("user:balance:") and len(data.split(":")) == 3:
         if uid != child_admin_id(context):
             await q.answer("Only this bot's owner can manage balances.", show_alert=True)
             return
@@ -2100,7 +2100,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if action == "total":
             from decimal import Decimal
             with flask_app.app_context():
-                total = db.session.query(db.func.coalesce(db.func.sum(BotUser.balance), 0)).filter_by(bot_id=record_id).scalar()
+                total = db.session.query(db.func.coalesce(db.func.sum(BotUser.balance), 0)).filter(BotUser.bot_id == record_id).scalar()
                 users_count = BotUser.query.filter_by(bot_id=record_id).count()
             await q.message.reply_text(
                 f"🌐 BOT TOTAL BALANCE\\n\\nTotal balance of all users: {child_money(total or Decimal('0'))}\\nRegistered users: {users_count}",
