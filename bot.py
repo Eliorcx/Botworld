@@ -1944,7 +1944,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             account = child_account_summary(record_id, uid, q.from_user)
             name = context.application.bot_data.get("botworld_name", "this bot")
             await q.edit_message_text(
-                f"👋 Welcome to {name}!\\n\\n{account}",
+                f"👋 Welcome to {name}!\n\n{account}",
                 reply_markup=child_inline_menu_keyboard()
             )
             return
