@@ -1365,9 +1365,13 @@ CHILD_CURRENCY_CODES = tuple(CHILD_CURRENCIES)
 
 def child_money(value):
     try:
-        return f"{CHILD_CURRENCY_SYMBOL.get()}{float(value or 0):,.2f}"
+        amount = f"{float(value or 0):,.2f}"
     except (TypeError, ValueError):
-        return f"{CHILD_CURRENCY_SYMBOL.get()}0.00"
+        amount = "0.00"
+    symbol = CHILD_CURRENCY_SYMBOL.get()
+    if symbol.isalnum() or len(symbol) > 2:
+        return f"{symbol} {amount}"
+    return f"{symbol}{amount}"
 
 
 CHILD_CURRENCY_NAME = ContextVar("child_currency_name", default="Nigerian Naira")
@@ -1423,7 +1427,7 @@ def earning_settings_text(values):
     welcome = values.get("welcome_bonus")
     currency_symbol = CHILD_CURRENCY_SYMBOL.get()
     return ("💰 EARNING SETTINGS\n\n"
-        f"Currency: {CHILD_CURRENCY_NAME.get()} ({CHILD_CURRENCY_CODE.get()} · {currency_symbol})\n"
+        f"Currency: {CHILD_CURRENCY_NAME.get()}\n"
         f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
         f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
         f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
@@ -3121,8 +3125,22 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
             key = parts[3]
             context.user_data["child_state"] = "earning_set:" + key
-            prompts = {"referral_reward":"Enter the referral reward amount.", "minimum_withdrawal":"Enter the minimum withdrawal amount.", "maximum_withdrawal":"Enter the maximum withdrawal amount.", "bonus_amount":"Enter the daily bonus amount.", "welcome_bonus":"Enter the welcome bonus amount for each new user.", "withdrawal_fee":"Enter the fixed withdrawal fee.", "withdrawal_percentage":"Enter the withdrawal percentage (0–100)."}
-            await q.message.reply_text(prompts[key] + "\n\nSend a number. Enter 0 to disable.")
+            amount_labels = {
+                "referral_reward": "referral reward",
+                "minimum_withdrawal": "minimum withdrawal",
+                "maximum_withdrawal": "maximum withdrawal",
+                "bonus_amount": "daily bonus",
+                "welcome_bonus": "welcome bonus for each new user",
+                "withdrawal_fee": "fixed withdrawal fee",
+            }
+            if key == "withdrawal_percentage":
+                prompt = "Enter the withdrawal percentage (0–100).\n\nSend numbers only. Enter 0 to disable."
+            else:
+                prompt = (
+                    f"Enter the {amount_labels[key]} amount in {CHILD_CURRENCY_NAME.get()}.\n\n"
+                    "Send numbers only (decimals are allowed). Enter 0 to disable."
+                )
+            await q.message.reply_text(prompt)
             return
         if len(parts) == 4 and parts[2] == "remove" and parts[3] in ("bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage"):
             with flask_app.app_context():
@@ -4535,7 +4553,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 details = (
                     f"User: {target.first_name or 'Unknown'} (ID: {target.telegram_id})\n"
                     f"Current balance: {child_money(target.balance or 0)}\n\n"
-                    + ("Enter the amount to add." if state == "balance_add_user" else "Enter the amount to deduct.")
+                    + (f"Enter the amount to add in {CHILD_CURRENCY_NAME.get()} (numbers only)." if state == "balance_add_user" else f"Enter the amount to deduct in {CHILD_CURRENCY_NAME.get()} (numbers only).")
                 )
         await update.effective_message.reply_text(details)
         if state == "balance_check_user":
@@ -4549,7 +4567,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         from decimal import Decimal, InvalidOperation
         try:
-            amount = Decimal(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()).quantize(Decimal("0.01"))
+            if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", text.strip()):
+                raise InvalidOperation()
+            amount = Decimal(text.strip()).quantize(Decimal("0.01"))
             if not amount.is_finite() or amount <= 0:
                 raise InvalidOperation()
         except (InvalidOperation, ValueError):
@@ -4619,7 +4639,10 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         key = state.split(":", 1)[1]
         try:
-            value = float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").replace("%", "").strip())
+            numeric_text = text.strip()
+            if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", numeric_text):
+                raise ValueError()
+            value = float(numeric_text)
             if not (value >= 0 and value < float("inf")) or (key == "withdrawal_percentage" and value > 100):
                 raise ValueError()
         except (TypeError, ValueError):
@@ -4687,7 +4710,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data["earning_pending_gift_max"] = maximum
         context.user_data["child_state"] = "earning_gift_amount"
-        await update.effective_message.reply_text("Enter the amount to add to each user's balance.")
+        await update.effective_message.reply_text(
+            f"Enter the reward amount in {CHILD_CURRENCY_NAME.get()} (numbers only; decimals allowed)."
+        )
         return
 
     if state == "earning_gift_amount":
@@ -4695,7 +4720,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("child_state", None)
             return
         try:
-            amount = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
+            if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", text.strip()):
+                raise ValueError()
+            amount = round(float(text.strip()), 2)
             if amount <= 0 or amount >= 1000000000000: raise ValueError()
         except ValueError:
             await update.effective_message.reply_text("Enter a valid amount greater than zero.")
