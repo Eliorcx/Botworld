@@ -1291,119 +1291,70 @@ def child_money(value):
         return "0.00"
 
 
-EARNING_SETTING_KEYS = (
-    "referral_reward", "minimum_withdrawal", "maximum_withdrawal",
-    "bonus_amount", "withdrawal_fee", "withdrawal_percentage"
-)
-
-
-def get_earning_settings():
-    row = AppSetting.query.filter_by(key="earning_settings").first()
-    values = dict(row.value or {}) if row and isinstance(row.value, dict) else {}
-    return values
-
-
-def save_earning_settings(values):
-    values = dict(values or {})
-    fixed_fee = values.get("withdrawal_fee")
-    percentage = values.get("withdrawal_percentage")
-    if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
-        values.pop("withdrawal_percentage", None)
-    row = AppSetting.query.filter_by(key="earning_settings").first()
-    if not row:
-        row = AppSetting(key="earning_settings", value={})
-        db.session.add(row)
-    row.value = values
-    db.session.commit()
-    return row.value
+EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "withdrawal_fee", "withdrawal_percentage")
 
 
 def earning_settings_text(values):
-    fixed = values.get("withdrawal_fee")
-    percent = values.get("withdrawal_percentage")
-    daily = values.get("bonus_amount")
-    return (
-        "💰 BOT WORLD EARNING SETTINGS\n\n"
-        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
-        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
-        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
-        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\n"
-        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\n"
-        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\n\n"
-        "These earning settings apply to all created bots."
-    )
+    fixed, percent, daily = values.get("withdrawal_fee"), values.get("withdrawal_percentage"), values.get("bonus_amount")
+    return ("💰 EARNING SETTINGS\\n\\n"
+        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\\n"
+        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\\n"
+        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\\n"
+        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\\n"
+        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\\n"
+        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\\n\\n"
+        "These settings apply only to this created bot.")
 
 
 def earning_settings_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("Set Referral Reward", callback_data="earning:set:referral_reward")],
-        [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="earning:set:minimum_withdrawal"),
-         InlineKeyboardButton("Set Maximum Withdrawal", callback_data="earning:set:maximum_withdrawal")],
-        [InlineKeyboardButton("Create Gift Code", callback_data="earning:gift:create"),
-         InlineKeyboardButton("Gift Codes", callback_data="earning:gift:list")],
-        [InlineKeyboardButton("Set Daily Bonus", callback_data="earning:set:bonus_amount"),
-         InlineKeyboardButton("Delete Daily Bonus", callback_data="earning:remove:bonus_amount")],
-        [InlineKeyboardButton("Set Withdrawal Fee", callback_data="earning:set:withdrawal_fee"),
-         InlineKeyboardButton("Remove Withdrawal Fee", callback_data="earning:remove:withdrawal_fee")],
-        [InlineKeyboardButton("Set Withdrawal Percentage", callback_data="earning:set:withdrawal_percentage"),
-         InlineKeyboardButton("Remove Withdrawal Percentage", callback_data="earning:remove:withdrawal_percentage")],
-        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="earning:admin")]
+        [InlineKeyboardButton("Set Referral Reward", callback_data="user:earning:set:referral_reward")],
+        [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="user:earning:set:minimum_withdrawal"), InlineKeyboardButton("Set Maximum Withdrawal", callback_data="user:earning:set:maximum_withdrawal")],
+        [InlineKeyboardButton("Create Gift Code", callback_data="user:earning:gift:create"), InlineKeyboardButton("Gift Codes", callback_data="user:earning:gift:list:0")],
+        [InlineKeyboardButton("Set Daily Bonus", callback_data="user:earning:set:bonus_amount"), InlineKeyboardButton("Delete Daily Bonus", callback_data="user:earning:remove:bonus_amount")],
+        [InlineKeyboardButton("Set Withdrawal Fee", callback_data="user:earning:set:withdrawal_fee"), InlineKeyboardButton("Remove Withdrawal Fee", callback_data="user:earning:remove:withdrawal_fee")],
+        [InlineKeyboardButton("Set Withdrawal Percentage", callback_data="user:earning:set:withdrawal_percentage"), InlineKeyboardButton("Remove Withdrawal Percentage", callback_data="user:earning:remove:withdrawal_percentage")],
+        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
     ])
 
 
-async def show_earning_settings(message):
-    values = get_earning_settings()
-    fixed_fee = values.get("withdrawal_fee")
-    percentage = values.get("withdrawal_percentage")
-    if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
-        values.pop("withdrawal_percentage", None)
-        save_earning_settings(values)
+async def show_child_earning_settings(message, record_id):
+    with flask_app.app_context():
+        values = child_settings(record_id)
     await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
 
 
-async def show_gift_codes(message, page=0):
-    page_size = 10
-    total = GiftCode.query.count()
-    last_page = max(0, (total - 1) // page_size)
-    page = max(0, min(int(page or 0), last_page))
-    codes = GiftCode.query.order_by(GiftCode.created_at.desc()).offset(page * page_size).limit(page_size).all()
+async def show_child_gift_codes(message, record_id, page=0):
+    size = 10
+    with flask_app.app_context():
+        query = GiftCode.query.filter_by(bot_id=record_id)
+        total = query.count()
+        last = max(0, (total - 1) // size)
+        page = max(0, min(int(page or 0), last))
+        codes = query.order_by(GiftCode.created_at.desc()).offset(page * size).limit(size).all()
+        rows, sections = [], []
+        for gift in codes:
+            used = GiftCodeRedemption.query.filter_by(gift_code_id=gift.id, bot_id=record_id).count()
+            sections.append(f"🎟 {gift.code}\\nAmount: {child_money(gift.amount)}\\nUsed: {used}/{gift.max_uses}")
+            rows.append([InlineKeyboardButton("🗑 Delete " + gift.code, callback_data=f"user:earning:gift:delete:{gift.id}")])
     if not codes:
-        await message.reply_text(
-            "🎟 GIFT CODES\n\nNo gift codes have been created yet.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")]])
-        )
+        await message.reply_text("🎟 GIFT CODES\\n\\nNo gift codes have been created for this bot.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")]]))
         return
-    rows = []
-    sections = []
-    for code in codes:
-        used = GiftCodeRedemption.query.filter_by(gift_code_id=code.id).count()
-        sections.append(
-            f"🎟 {code.code}\n"
-            f"Amount: {child_money(code.amount)}\n"
-            f"Used: {used}/{code.max_uses}"
-        )
-        rows.append([InlineKeyboardButton(f"🗑 Delete {code.code}", callback_data=f"earning:gift:delete:{code.id}")])
-    navigation = []
-    if page > 0:
-        navigation.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"earning:gift:page:{page-1}"))
-    if page < last_page:
-        navigation.append(InlineKeyboardButton("Next ➡️", callback_data=f"earning:gift:page:{page+1}"))
-    if navigation:
-        rows.append(navigation)
-    rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")])
-    await message.reply_text(
-        f"🎟 GIFT CODES (Page {page+1}/{last_page+1})\n\n" + "\n\n────────────\n\n".join(sections),
-        reply_markup=InlineKeyboardMarkup(rows)
-    )
+    nav = []
+    if page:
+        nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"user:earning:gift:list:{page-1}"))
+    if page < last:
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"user:earning:gift:list:{page+1}"))
+    if nav: rows.append(nav)
+    rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")])
+    await message.reply_text(f"🎟 GIFT CODES (Page {page+1}/{last+1})\\n\\n" + "\\n\\n────────────\\n\\n".join(sections), reply_markup=InlineKeyboardMarkup(rows))
 
 
 def child_settings(record_id):
     config = BotConfiguration.query.filter_by(bot_id=record_id).first()
     values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-    # BOT WORLD owner controls the earning rules centrally for every created bot.
-    global_values = get_earning_settings()
     for key in EARNING_SETTING_KEYS:
-        values[key] = global_values.get(key, 0)
+        values.setdefault(key, 0)
     return values
 
 
@@ -1894,6 +1845,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
              InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
         ])
     )
 
@@ -1948,8 +1900,66 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
                 ])
         )
+        return
+
+    if data == "user:admin_earnings":
+        if uid != child_admin_id(context):
+            await q.message.reply_text("⛔ Only the bot owner can manage earning settings.")
+            return
+        context.user_data.pop("child_state", None)
+        await show_child_earning_settings(q.message, record_id)
+        return
+
+    if data.startswith("user:earning:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can manage earning settings.", show_alert=True)
+            return
+        parts = data.split(":")
+        if data == "user:earning:open":
+            context.user_data.pop("child_state", None)
+            await show_child_earning_settings(q.message, record_id)
+            return
+        if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
+            key = parts[3]
+            context.user_data["child_state"] = "earning_set:" + key
+            prompts = {"referral_reward":"Enter the referral reward amount.", "minimum_withdrawal":"Enter the minimum withdrawal amount.", "maximum_withdrawal":"Enter the maximum withdrawal amount.", "bonus_amount":"Enter the daily bonus amount.", "withdrawal_fee":"Enter the fixed withdrawal fee.", "withdrawal_percentage":"Enter the withdrawal percentage (0–100)."}
+            await q.message.reply_text(prompts[key] + "\\n\\nSend a number. Enter 0 to disable.")
+            return
+        if len(parts) == 4 and parts[2] == "remove" and parts[3] in ("bonus_amount", "withdrawal_fee", "withdrawal_percentage"):
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                values = dict(config.settings or {})
+                values[parts[3]] = 0
+                config.settings = values
+                db.session.commit()
+            await q.message.reply_text("✅ Setting removed.")
+            await show_child_earning_settings(q.message, record_id)
+            return
+        if data == "user:earning:gift:create":
+            context.user_data["child_state"] = "earning_gift_code"
+            await q.message.reply_text("🎟 CREATE GIFT CODE\\n\\nEnter a unique code (4–32 letters or numbers).")
+            return
+        if len(parts) == 5 and parts[2:4] == ["gift", "list"] and parts[4].isdigit():
+            await show_child_gift_codes(q.message, record_id, int(parts[4]))
+            return
+        if len(parts) == 5 and parts[2:4] == ["gift", "delete"] and parts[4].isdigit():
+            with flask_app.app_context():
+                gift = GiftCode.query.filter_by(id=int(parts[4]), bot_id=record_id).first()
+                if gift:
+                    GiftCodeRedemption.query.filter_by(gift_code_id=gift.id, bot_id=record_id).delete(synchronize_session=False)
+                    db.session.delete(gift)
+                    db.session.commit()
+                    removed = True
+                else: removed = False
+            await q.message.reply_text("✅ Gift code deleted." if removed else "This gift code was not found in this bot.")
+            await show_child_gift_codes(q.message, record_id, 0)
+            return
         return
 
     if data == "user:admin_channels":
@@ -2414,7 +2424,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
         await update.effective_message.reply_text(
-            "Broadcast cancelled. Returning to the user menu.",
+            "Action cancelled. Returning to the user menu.",
             reply_markup=child_user_keyboard()
         )
         return
@@ -2454,8 +2464,102 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
                 ])
         )
+        return
+
+    if state and state.startswith("earning_set:"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        key = state.split(":", 1)[1]
+        try:
+            value = float(text.replace(",", "").replace("₦", "").replace("%", "").strip())
+            if not (value >= 0 and value < float("inf")) or (key == "withdrawal_percentage" and value > 100):
+                raise ValueError()
+        except (TypeError, ValueError):
+            await update.effective_message.reply_text("Enter a valid non-negative number. Percentage must be between 0 and 100.")
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            values = dict(config.settings or {})
+            if key == "minimum_withdrawal" and value and values.get("maximum_withdrawal") and value > float(values["maximum_withdrawal"]):
+                await update.effective_message.reply_text("Minimum withdrawal cannot be greater than the current maximum.")
+                return
+            if key == "maximum_withdrawal" and value and values.get("minimum_withdrawal") and value < float(values["minimum_withdrawal"]):
+                await update.effective_message.reply_text("Maximum withdrawal cannot be less than the current minimum.")
+                return
+            values[key] = value
+            if key == "withdrawal_fee" and value > 0: values["withdrawal_percentage"] = 0
+            if key == "withdrawal_percentage" and value > 0: values["withdrawal_fee"] = 0
+            config.settings = values
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text("✅ Earning setting updated.")
+        await show_child_earning_settings(update.effective_message, record_id)
+        return
+
+    if state == "earning_gift_code":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        code = text.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_-]{4,32}", code):
+            await update.effective_message.reply_text("Use 4–32 letters, numbers, hyphens or underscores.")
+            return
+        with flask_app.app_context():
+            exists = GiftCode.query.filter(db.func.upper(GiftCode.code) == code).first()
+        if exists:
+            await update.effective_message.reply_text("That gift code already exists. Enter a different code.")
+            return
+        context.user_data["earning_pending_gift_code"] = code
+        context.user_data["child_state"] = "earning_gift_max_uses"
+        await update.effective_message.reply_text("Enter the maximum number of users who can redeem this code.")
+        return
+
+    if state == "earning_gift_max_uses":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        try:
+            maximum = int(text)
+            if not 1 <= maximum <= 100000: raise ValueError()
+        except ValueError:
+            await update.effective_message.reply_text("Enter a whole number from 1 to 100000.")
+            return
+        context.user_data["earning_pending_gift_max"] = maximum
+        context.user_data["child_state"] = "earning_gift_amount"
+        await update.effective_message.reply_text("Enter the amount to add to each user's balance.")
+        return
+
+    if state == "earning_gift_amount":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        try:
+            amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+            if amount <= 0 or amount >= 1000000000000: raise ValueError()
+        except ValueError:
+            await update.effective_message.reply_text("Enter a valid amount greater than zero.")
+            return
+        code = context.user_data.pop("earning_pending_gift_code", None)
+        maximum = context.user_data.pop("earning_pending_gift_max", None)
+        context.user_data.pop("child_state", None)
+        if not code or not maximum:
+            await update.effective_message.reply_text("Gift-code setup expired. Start again.")
+            return
+        with flask_app.app_context():
+            if GiftCode.query.filter(db.func.upper(GiftCode.code) == code).first():
+                await update.effective_message.reply_text("That gift code already exists. Start again.")
+                return
+            db.session.add(GiftCode(code=code, max_uses=maximum, amount=amount, bot_id=record_id))
+            db.session.commit()
+        await update.effective_message.reply_text(f"✅ Gift code {code} created for this bot.\\nMaximum users: {maximum}\\nReward: {child_money(amount)}")
+        await show_child_earning_settings(update.effective_message, record_id)
         return
 
     if state in ("channel_add_force_title", "channel_add_normal_title"):
@@ -2694,7 +2798,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             with flask_app.app_context():
                 user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
-                gift = GiftCode.query.filter(db.func.upper(GiftCode.code) == code_text).with_for_update().first()
+                gift = GiftCode.query.filter_by(bot_id=record_id).filter(db.func.upper(GiftCode.code) == code_text).with_for_update().first()
                 if not user or not gift:
                     raise ValueError("This gift code is invalid.")
                 existing = GiftCodeRedemption.query.filter_by(
@@ -2702,7 +2806,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ).first()
                 if existing:
                     raise ValueError("You have already used this gift code.")
-                used = GiftCodeRedemption.query.filter_by(gift_code_id=gift.id).count()
+                used = GiftCodeRedemption.query.filter_by(gift_code_id=gift.id, bot_id=record_id).count()
                 if used >= int(gift.max_uses):
                     raise ValueError("This gift code has reached its usage limit.")
                 user.balance = (user.balance or 0) + gift.amount
