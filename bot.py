@@ -684,138 +684,159 @@ async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("📥 BOT WORLD INBOX\n\nChoose a queue. Each message is handled one at a time.", reply_markup=keyboard)
 
 def botworld_support_answer(message):
-    """Local BOT WORLD support matcher; no external AI service or API key."""
-    q = re.sub(r"[^a-z0-9@+]+", " ", (message or "").lower()).strip()
+    """Comprehensive local BOT WORLD guide. General product questions are answered here; only personal cases needing owner action are escalated."""
+    q = re.sub(r"[^a-z0-9@+']+", " ", (message or "").lower()).strip()
     if not q:
-        return "Please type your BOT WORLD question so I can help."
+        return "Please type your BOT WORLD question so I can guide you."
 
-    # Friendly conversation should stay in the support chat, not reach the owner.
     words = set(q.split())
     if words.intersection({"hello", "hi", "hey", "hii", "heyy", "hola", "greetings"}):
-        return "Hello! 👋 Welcome to BOT WORLD Support. What would you like to know about BOT WORLD?"
+        return "Hello! 👋 Welcome to BOT WORLD Support. I can guide you through the platform, your created bots, menus, settings, and features. What would you like to know?"
     if any(x in q for x in ("thank you", "thanks", "thank u", "thx", "appreciate it")):
-        return "You're welcome! 😊 I'm happy to help with BOT WORLD. Let me know if you have another question."
+        return "You're welcome! 😊 I'm here whenever you need help understanding BOT WORLD."
     if any(x in q for x in ("good morning", "good afternoon", "good evening", "how are you", "what's up", "whats up")):
-        return "Hello! 😊 I'm here and ready to help with BOT WORLD. What would you like to know?"
+        return "Hello! 😊 Welcome to BOT WORLD Support. Ask me anything about BOT WORLD or the bots created through it."
     if any(x in q for x in ("can you dm me", "dm me", "message me privately", "private message me")):
-        return "I can't start a private conversation, but you can ask your BOT WORLD questions right here in Support. 😊"
+        return "I can't start a private conversation, but I can answer BOT WORLD questions right here in this Support chat."
 
-    # Clearly unrelated questions are not forwarded to the owner.
-    if re.fullmatch(r"\d+\s*[+*/-]\s*\d+\s*[=?]?", q) or any(
-        phrase in q for phrase in (
-            "who is the strongest person", "weakest person in the world",
-            "weather today", "write me a poem", "solve this maths",
-            "what is the capital of", "tell me a joke"
-        )
-    ):
-        return "I'm sorry, I can't help with that. I'm here to assist you with BOT WORLD."
-
-    # Only matters needing the owner's authority are escalated.
-    escalation_terms = (
-        "banned", "ban my", "unban", "blocked my account", "account restricted",
-        "payment", "transfer", "receipt", "premium not", "premium didn't",
-        "premium didnt", "i bought", "i purchased", "i paid", "payment made",
-        "sent payment", "didn't reply", "did not reply", "no reply",
-        "not replied", "no response", "withdrawal failed", "withdraw failed",
-        "money missing", "wrong balance", "refund", "hacked", "account stolen",
-        "please review", "admin review", "owner review"
+    # Escalate only a personal case that genuinely needs the platform owner.
+    escalation_phrases = (
+        "i was banned", "i am banned", "my account is banned", "ban appeal",
+        "please unban me", "unban my account", "my account was blocked",
+        "i paid", "i have paid", "i made payment", "payment not confirmed",
+        "payment not reflected", "premium not activated", "premium wasn't activated",
+        "premium was not activated", "i purchased premium", "i bought premium",
+        "my withdrawal failed", "my withdrawal is missing", "withdrawal not received",
+        "i didn't receive my withdrawal", "i did not receive my withdrawal",
+        "my balance is wrong", "money is missing", "i need a refund",
+        "my account was hacked", "someone stole my account", "please contact the owner",
+        "i need the admin to review", "owner needs to review"
     )
-    if any(term in q for term in escalation_terms):
+    if any(term in q for term in escalation_phrases):
         return None
 
-    if any(x in q for x in ("premium", "upgrade", "subscription", "benefits", "should i buy", "don't purchase", "dont purchase")):
+    # Basic identity and purpose questions must always be answered.
+    if any(x in q for x in (
+        "what is this bot for", "what is this bot", "what does this bot do",
+        "what is botworld", "what is bot world", "about botworld", "about bot world",
+        "purpose of this bot", "purpose of botworld", "what can i do here",
+        "what can this bot do", "how does botworld work", "how does bot world work",
+        "tell me about botworld", "introduce botworld", "explain botworld"
+    )):
         return (
-            "💎 BOT WORLD PREMIUM\n\n"
-            "Premium unlocks expanded bot creation, removes the BOT WORLD watermark, "
-            "offers customizable statistics, removes the usual channel restrictions, "
-            "and unlocks Premium features such as Channel Security and Auto Approval. "
-            "Premium owners can also remove the Developer Channel from their created "
-            "bots' join requirements.\n\n"
-            "To purchase Premium, contact @Elior_plus. Payment confirmation and activation "
-            "are handled by the BOT WORLD admin."
+            "🌍 WHAT IS BOT WORLD?\n\n"
+            "BOT WORLD is a platform that lets you create, connect, and manage your own Telegram bots from one central bot. "
+            "You connect a bot using its BotFather token, then manage that bot and its users through the bot's own menu and /admin panel.\n\n"
+            "With BOT WORLD you can manage created bots, configure user menus, required channels, tasks, bonuses, referrals, gift codes, withdrawals, statistics, support, and other available settings. "
+            "Some advanced tools are Premium-only. Each created bot has its own users and configuration.\n\n"
+            "Use Create Bot to connect a bot, My Bots to manage connected bots, Premium to learn about the upgraded plan, Statistics to view platform figures, and Support to ask questions."
         )
+
+    if any(x in q for x in ("inline mode", "inline menu", "inline keyboard", "inline layout", "inline")):
+        return (
+            "🔘 INLINE MENU MODE\n\n"
+            "Inline mode displays the account information inside the welcome/menu message, rather than using a separate Account button. "
+            "The inline buttons include Invite, Tasks, Bonus, Gift Code, Withdraw, Support, Statistics, and Refresh. "
+            "Refresh is part of the Inline keyboard. To change the style, open your created bot's /admin settings, choose the menu style, select Inline, then send /start to view the updated menu."
+        )
+    if any(x in q for x in ("keypad mode", "keypad menu", "reply keyboard", "keyboard mode", "keypad")):
+        return (
+            "⌨️ KEYPAD MENU MODE\n\n"
+            "Keypad mode uses Telegram's regular reply-keyboard buttons. Account appears as a separate button in this mode. "
+            "The available menu sections depend on the bot's configuration. Refresh is not a Keypad button; it belongs to Inline mode. "
+            "Change the style in your created bot's /admin settings, choose Keypad, then send /start to view it."
+        )
+    if any(x in q for x in ("menu style", "change menu", "switch menu", "change from inline", "change from keypad")):
+        return "⚙️ MENU STYLE\n\nCreated-bot owners can choose Inline or Keypad from the bot's /admin settings. After selecting a style, the bot confirms the change and asks you to send /start. Send /start to display the new menu. Inline embeds account details in the welcome text; Keypad has a separate Account button."
+
     if any(x in q for x in ("create bot", "make a bot", "connect bot", "new bot", "botfather", "add my bot")):
         return (
-            "🤖 HOW TO CREATE A BOT\n\n"
-            "1. Open @BotFather and send /newbot.\n"
-            "2. Choose your bot's display name.\n"
-            "3. Choose a unique username ending in bot.\n"
-            "4. Copy the API token from BotFather.\n"
-            "5. Return to BOT WORLD, choose Create Bot, and paste the token.\n\n"
-            "BOT WORLD validates the token and connects the bot. Keep your token private."
+            "🤖 HOW TO CREATE OR CONNECT A BOT\n\n"
+            "1. Open @BotFather and send /newbot if you have not created the bot yet.\n"
+            "2. Choose its display name and a unique username ending in bot.\n"
+            "3. Copy its API token from BotFather.\n"
+            "4. Return to BOT WORLD, choose Create Bot, and paste the token.\n\n"
+            "BOT WORLD validates the token and starts the connected bot. Keep the token private. If you are reconnecting a bot you previously deleted from My Bots, submit a valid token for that same bot; its saved configuration and user records are preserved."
         )
-    if any(x in q for x in ("my bots", "manage bot", "delete bot", "remove bot", "disconnect bot", "reconnect bot")):
+    if any(x in q for x in ("my bots", "manage bot", "delete bot", "remove bot", "disconnect bot", "reconnect bot", "restore bot")):
         return (
-            "📂 MY BOTS\n\nOpen My Bots to view connected bots. Use Delete beside a bot "
-            "to disconnect it. To reconnect a previously deleted bot, open Create Bot "
-            "and submit a valid token for that same Telegram bot. Its saved settings "
-            "and user records are preserved."
+            "📂 MY BOTS\n\nOpen My Bots in BOT WORLD to view the bots connected to your account. From there you can manage or delete a bot. "
+            "To reconnect a previously deleted bot, open Create Bot and submit a valid token for that same Telegram bot. BOT WORLD reuses the saved record and preserves its settings and user data. "
+            "If BotFather revoked the old token, generate a new valid token for the same bot first."
+        )
+    if any(x in q for x in ("admin panel", "open admin", "bot admin", "admin settings", "owner panel", "manage settings")):
+        return (
+            "🛠 CREATED-BOT ADMIN PANEL\n\n"
+            "The owner of a created bot opens that bot's management panel by sending /admin to the created bot. "
+            "The panel contains the configuration options available to that owner and plan, such as menu style, channels, payment/withdrawal configuration, tasks, bonuses, and other bot settings. "
+            "The central BOT WORLD /admin panel is different: it is reserved for the BOT WORLD platform owner."
+        )
+    if any(x in q for x in ("force join", "required channel", "join channel", "developer channel", "channel settings")):
+        return (
+            "📢 REQUIRED CHANNELS & FORCE JOIN\n\n"
+            "A created-bot owner can configure channels users must join before using that bot. Users see the required channel links and use the I've Joined button for membership verification. "
+            "The Developer Channel is part of the default join setup; Premium owners can remove it from their created bot's join requirements. "
+            "Ordinary required channels are separate from Channel Security."
+        )
+    if "channel security" in q or "protected channel" in q:
+        return (
+            "🔐 CHANNEL SECURITY\n\n"
+            "Channel Security is a Premium feature for protecting referral rewards. It monitors protected channels, including the Developer Channel when enabled, Force Join channels, and the configured Payment Channel. "
+            "If a referred invitee leaves a protected channel, the referral reward is deducted once and that invitee is restricted until they rejoin all protected channels. When they rejoin, the reward can be restored. The lifetime deduction rule prevents repeated deductions."
         )
     if any(x in q for x in ("withdraw", "withdrawal", "payout", "payment channel", "auto approval")):
         return (
-            "💸 WITHDRAWALS\n\nWithdrawals are configured inside each created bot's "
-            "admin settings. When Auto Approval is off, requests go to the configured "
-            "Payment Channel as PENDING. When Premium Auto Approval is on, the owner "
-            "reviews requests and the channel receives the final PAID or REJECTED receipt."
-        )
-    if any(x in q for x in ("channel security", "force join", "required channel", "join channel", "developer channel")):
-        return (
-            "🔐 CHANNEL SETTINGS & SECURITY\n\nForce Join channels are channels users "
-            "must join before accessing a created bot. Channel Security is a Premium "
-            "feature that protects referral rewards when invitees leave protected "
-            "channels. A deduction happens once and can be restored when the invitee "
-            "rejoins all protected channels."
+            "💸 WITHDRAWALS\n\n"
+            "Users request withdrawals from the Withdraw section of a created bot and provide or select their payout account. The owner configures the Payment Channel and withdrawal settings in the created bot's admin settings. "
+            "When Auto Approval is OFF and a Payment Channel is configured, the request is sent to that channel as PENDING. When Premium Auto Approval is ON, the owner receives Approve/Decline controls; the Payment Channel receives the final PAID or REJECTED receipt after the decision. "
+            "The receipt can show the user ID, amount, fee, net payout, wallet, date, and configured Created By watermark."
         )
     if any(x in q for x in ("referral", "invite", "invite link", "referrer", "refer")):
         return (
-            "👥 INVITES & REFERRALS\n\nOpen the Invite section in your created bot "
-            "to access your referral link. Referral rewards and Channel Security rules "
-            "depend on the settings configured by that bot's owner."
+            "👥 INVITES & REFERRALS\n\n"
+            "The Invite section in a created bot gives each user a referral link to share. BOT WORLD tracks invited users and referral statistics. Reward amounts and eligibility depend on the created bot owner's settings. If Channel Security is enabled, protected-channel membership rules also apply to referral rewards."
         )
     if any(x in q for x in ("gift code", "redeem code", "redeem", "coupon")):
         return (
-            "🎟 GIFT CODES\n\nOpen Gift Code in the created bot's user menu and enter "
-            "the code exactly as provided. Codes must be valid and have remaining uses. "
-            "If a valid code fails, report the error here for admin review."
+            "🎟 GIFT CODES\n\n"
+            "Users open Gift Code in the created bot's menu and enter the code exactly as provided. A code must exist, be valid, and have remaining uses. The bot owner manages gift codes through the available admin controls."
         )
     if any(x in q for x in ("task", "complete task", "bonus", "reward")):
         return (
-            "📋 TASKS & BONUSES\n\nOpen Tasks or Bonus in the created bot's menu to "
-            "view options made available by that bot's owner. Availability, requirements, "
-            "and rewards depend on the bot's configuration."
+            "📋 TASKS & BONUSES\n\n"
+            "Tasks and Bonus are sections in the created bot's user menu. They show the opportunities configured by that bot's owner. The owner controls the available tasks, requirements, approval, and reward settings; what users see depends on that configuration."
         )
-    if any(x in q for x in ("statistics", "stats", "how many users")):
+    if any(x in q for x in ("statistics", "stats", "how many users", "total users")):
         return (
-            "📊 STATISTICS\n\nBOT WORLD provides platform statistics, while each "
-            "created bot can have its own statistics view. Premium includes customizable "
-            "statistics. The figures shown depend on the bot and your permissions."
+            "📊 STATISTICS\n\n"
+            "BOT WORLD has platform statistics, and each created bot has its own statistics view. A created bot can show figures such as total users, invites, total withdrawn, and total paid. Premium owners can access customizable statistics. The displayed figures relate to the relevant platform or bot."
         )
-    if any(x in q for x in ("special id", "user id", "telegram id", "my account", "account details")):
+    if any(x in q for x in ("special id", "user id", "telegram id", "my account", "account details", "account button")):
         return (
-            "👤 ACCOUNT DETAILS\n\nChoose My Account from the BOT WORLD main menu "
-            "to view your Special User ID, Telegram ID, current plan, and Premium expiry."
+            "👤 ACCOUNT DETAILS\n\n"
+            "In the central BOT WORLD menu, choose My Account to view your Special User ID, Telegram ID, plan, and Premium expiry. In a created bot's Keypad layout, Account is a separate button. In Inline layout, account details are included in the welcome/menu text instead."
         )
-    if any(x in q for x in ("admin", "admin panel", "permissions", "admin permission")):
+    if any(x in q for x in ("premium", "upgrade", "subscription", "benefits", "should i buy")):
         return (
-            "🛠 BOT ADMIN PANEL\n\nCreated-bot owners can open their bot's /admin "
-            "panel to manage available settings. Premium owners can configure additional "
-            "admin permissions. The central BOT WORLD /admin panel is reserved for its owner."
+            "💎 BOT WORLD PREMIUM\n\n"
+            "Premium unlocks expanded bot creation and advanced configuration, removes the BOT WORLD watermark, offers customizable statistics, and unlocks Premium tools such as Channel Security and Auto Approval. "
+            "Premium owners can also remove the Developer Channel from their created bots' join requirements. Some limits and features depend on the current plan. Contact @Elior_plus for purchase and activation information."
         )
-    if any(x in q for x in ("support", "contact admin", "contact support", "help me")):
+    if any(x in q for x in ("support", "contact admin", "contact support", "help me", "what can you help")):
         return (
-            "💬 Just type your BOT WORLD question here. I can explain the platform's "
-            "features and guide you through the available options."
+            "💬 BOT WORLD SUPPORT\n\n"
+            "I can explain how BOT WORLD works and guide you through creating and reconnecting bots, Inline and Keypad menus, /admin settings, channels, Premium, referrals, gift codes, tasks, bonuses, withdrawals, statistics, and other platform features. "
+            "Ask your question in plain language and I'll guide you."
         )
 
-    # Unknown BOT WORLD-specific matters go to the owner; unrelated chat does not.
-    botworld_context = (
-        "botworld", "bot world", "my bot", "created bot", "my account", "my user",
-        "my premium", "my withdrawal", "my task", "my referral", "my channel",
-        "my payment", "my balance", "my settings", "my admin", "my gift"
+    # Never escalate an ordinary or unfamiliar product question. Give a useful
+    # platform overview and invite a narrower question instead.
+    return (
+        "🌍 BOT WORLD GUIDE\n\n"
+        "BOT WORLD lets you create and manage Telegram bots from one place. Each connected bot has its own users, menu, /admin settings, and configuration. "
+        "You can ask me about creating or reconnecting bots, Inline or Keypad mode, Account details, Premium, Force Join and required channels, Channel Security, referrals, tasks, bonuses, gift codes, withdrawals, payment settings, statistics, or bot management.\n\n"
+        "Tell me which feature you mean, or describe what you are trying to do, and I'll explain the steps."
     )
-    if any(term in q for term in botworld_context):
-        return None
-    return "I'm sorry, I can't help with that. I'm here to assist you with BOT WORLD."
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
