@@ -652,28 +652,54 @@ def owner_reply(user, message_id):
 # DATABASE INITIALIZATION
 # --------------------------------------------------
 
-with app.app_context():
-    db.create_all()
+def initialize_database():
+    """
+    Initialize schema once at a time across the Telegram polling process
+    and Gunicorn web process. PostgreSQL advisory locking prevents both
+    processes from racing to create the same SERIAL sequences/tables.
+    """
+    lock_connection = None
+    lock_cursor = None
 
-    # Safe additive migrations for databases created by earlier BOT WORLD versions.
-    from sqlalchemy import inspect
-    inspector = inspect(db.engine)
-    migrations = {
-        "user": {
-            "banned": "BOOLEAN NOT NULL DEFAULT FALSE"
-        },
-        "created_bot": {
-            "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
+    try:
+        if db.engine.dialect.name == "postgresql":
+            lock_connection = db.engine.raw_connection()
+            lock_cursor = lock_connection.cursor()
+            lock_cursor.execute("SELECT pg_advisory_lock(%s)", (724190262,))
+
+        db.create_all()
+
+        # Safe additive migrations for databases created by earlier BOT WORLD versions.
+        from sqlalchemy import inspect
+        inspector = inspect(db.engine)
+        migrations = {
+            "user": {
+                "banned": "BOOLEAN NOT NULL DEFAULT FALSE"
+            },
+            "created_bot": {
+                "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
+            }
         }
-    }
-    for table_name, columns in migrations.items():
-        existing = {column["name"] for column in inspector.get_columns(table_name)}
-        for column_name, sql_type in columns.items():
-            if column_name not in existing:
-                with db.engine.begin() as connection:
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {sql_type}"
-                    )
+        for table_name, columns in migrations.items():
+            existing = {column["name"] for column in inspector.get_columns(table_name)}
+            for column_name, sql_type in columns.items():
+                if column_name not in existing:
+                    with db.engine.begin() as connection:
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {sql_type}"
+                        )
+    finally:
+        if lock_cursor is not None:
+            try:
+                lock_cursor.execute("SELECT pg_advisory_unlock(%s)", (724190262,))
+            finally:
+                lock_cursor.close()
+        if lock_connection is not None:
+            lock_connection.close()
+
+
+with app.app_context():
+    initialize_database()
 
 
 if __name__ == "__main__":
