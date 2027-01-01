@@ -1401,6 +1401,8 @@ WITHDRAWAL_FORMATS = {
 def withdrawal_settings_keyboard(settings, premium):
     approval = bool(settings.get("approve_withdrawals"))
     rows = [
+        [InlineKeyboardButton("🟢 Turn On Withdrawal", callback_data="user:wd:enable:on"),
+         InlineKeyboardButton("🔴 Turn Off Withdrawal", callback_data="user:wd:enable:off")],
         [InlineKeyboardButton("🖼 Set Withdrawal Photo", callback_data="user:wd:photo:set"),
          InlineKeyboardButton("🗑 Remove Withdrawal Photo", callback_data="user:wd:photo:remove")],
         [InlineKeyboardButton("📝 Set Withdrawal Format", callback_data="user:wd:format")],
@@ -1422,6 +1424,7 @@ async def show_withdrawal_settings(message, context):
         premium = bool(owner and owner.is_premium)
     await message.reply_text(
         "💳 WITHDRAWAL SETTINGS\n\n"
+        f"Withdrawal: {'ON' if settings.get("withdrawal_enabled", True) is not False else 'OFF'}\n"
         f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') or 'Not set'}",
@@ -2541,6 +2544,15 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
+    if uid != child_admin_id(context):
+        with flask_app.app_context():
+            runtime_settings = child_settings(record_id)
+        if runtime_settings.get("bot_active", True) is False:
+            await q.answer("This bot is currently stopped by its owner.", show_alert=True)
+            return
+        if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
+            await q.answer("Withdrawals are currently turned off.", show_alert=True)
+            return
 
     if data.startswith("user:config:"):
         if uid != child_admin_id(context):
@@ -3091,6 +3103,19 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             owner=User.query.filter_by(telegram_id=uid).first()
             premium=bool(owner and owner.is_premium)
             settings=child_settings(record_id)
+        if action == "enable" and option in ("on", "off"):
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                values = dict(config.settings or {})
+                values["withdrawal_enabled"] = option == "on"
+                config.settings = values
+                db.session.commit()
+            await q.message.reply_text("✅ Withdrawals turned " + option.upper() + ".")
+            await show_withdrawal_settings(q.message, context)
+            return
         if action=="photo" and option=="set":
             if premium:
                 await q.message.reply_text("Which withdrawal photo would you like to set?",reply_markup=InlineKeyboardMarkup([
@@ -3710,71 +3735,47 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.answer("Status Settings are available to this bot's owner only.", show_alert=True)
             return
-        with flask_app.app_context():
-            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-            values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-            protection_on = values.get("multi_account_protection", True) is not False
-            allow_unverified = values.get("allow_unverified_users", False) is True
-        if data == "user:admin_status":
-            await q.message.reply_text(
-                "🛡️ STATUS SETTINGS\n\n"
-                f"Multi-Account Protection: {'ON' if protection_on else 'OFF'}\n"
-                f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}\n\n"
-                "Protection uses Telegram identity validation and available abuse-risk signals. "
-                "Telegram does not expose the other accounts signed into the same Telegram app, "
-                "so account-switching cannot be detected with certainty. Suspected duplicates must "
-                "not be treated as proven solely from shared devices or networks.",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🛡️ Turn Multi-Account Protection " + ("OFF" if protection_on else "ON"),
-                                          callback_data="user:status:protection:" + ("off" if protection_on else "on"))],
-                    [InlineKeyboardButton("Allow Unverified: " + ("YES" if allow_unverified else "NO"),
-                                          callback_data="user:status:unverified:toggle")],
-                    [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
-                ])
-            )
-            return
-        parts = data.split(":")
-        if len(parts) == 4 and parts[2] == "protection" and parts[3] in ("on", "off"):
+        actions = {
+            "user:status:start": ("bot_active", True, "▶️ Bot started. Ordinary users can access it again."),
+            "user:status:stop": ("bot_active", False, "⏹ Bot stopped. Owner controls remain available."),
+            "user:status:verification_on": ("verification_enabled", True, "✅ Account verification turned ON."),
+            "user:status:verification_off": ("verification_enabled", False, "❌ Account verification turned OFF."),
+            "user:status:allow_unverified": ("allow_unverified_users", True, "✅ Unverified access is now allowed."),
+            "user:status:deny_unverified": ("allow_unverified_users", False, "🚫 Unverified access is now disabled."),
+        }
+        if data in actions:
+            key, value, notice = actions[data]
             with flask_app.app_context():
                 config = BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config:
                     config = BotConfiguration(bot_id=record_id, settings={})
                     db.session.add(config)
                 values = dict(config.settings or {})
-                values["multi_account_protection"] = parts[3] == "on"
+                values[key] = value
                 config.settings = values
                 db.session.commit()
-        elif data == "user:status:unverified:toggle":
-            with flask_app.app_context():
-                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-                if not config:
-                    config = BotConfiguration(bot_id=record_id, settings={})
-                    db.session.add(config)
-                values = dict(config.settings or {})
-                values["allow_unverified_users"] = not bool(values.get("allow_unverified_users", False))
-                config.settings = values
-                db.session.commit()
-        else:
+            await q.answer("Setting saved.")
+            await q.message.reply_text(notice)
+        elif data != "user:admin_status":
             await q.answer("That Status Settings action is unavailable.", show_alert=True)
             return
-        await q.message.reply_text("✅ Status Settings updated.")
-        # Re-open the panel so the owner sees the saved values and controls.
         with flask_app.app_context():
-            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-            values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-        protection_on = values.get("multi_account_protection", True) is not False
+            values = child_settings(record_id)
+        bot_active = values.get("bot_active", True) is not False
+        verification_enabled = values.get("verification_enabled", False) is True
         allow_unverified = values.get("allow_unverified_users", False) is True
         await q.message.reply_text(
             "🛡️ STATUS SETTINGS\n\n"
-            f"Multi-Account Protection: {'ON' if protection_on else 'OFF'}\n"
-            f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}\n\n"
-            "Telegram account-switching is not directly visible to bots. These controls govern "
-            "how the bot handles future risk signals; they do not guarantee detection of every duplicate.",
+            f"Bot Status: {'ON' if bot_active else 'OFF'}\n"
+            f"Account Verification: {'ON' if verification_enabled else 'OFF'}\n"
+            f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🛡️ Turn Multi-Account Protection " + ("OFF" if protection_on else "ON"),
-                                      callback_data="user:status:protection:" + ("off" if protection_on else "on"))],
-                [InlineKeyboardButton("Allow Unverified: " + ("YES" if allow_unverified else "NO"),
-                                      callback_data="user:status:unverified:toggle")],
+                [InlineKeyboardButton("▶️ Start Bot", callback_data="user:status:start"),
+                 InlineKeyboardButton("⏹ Stop Bot", callback_data="user:status:stop")],
+                [InlineKeyboardButton("✅ Turn On Verification", callback_data="user:status:verification_on"),
+                 InlineKeyboardButton("❌ Turn Off Verification", callback_data="user:status:verification_off")],
+                [InlineKeyboardButton("👤 Allow Unverified Users", callback_data="user:status:allow_unverified"),
+                 InlineKeyboardButton("🚫 Don't Allow Unverified Users", callback_data="user:status:deny_unverified")],
                 [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
             ])
         )
@@ -4083,6 +4084,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+    if uid != owner_id:
+        with flask_app.app_context():
+            runtime_settings = child_settings(record_id)
+        if runtime_settings.get("bot_active", True) is False:
+            await update.effective_message.reply_text("This bot is currently stopped by its owner.")
+            return
     if not state:
         with flask_app.app_context():
             menu_settings_for_text = child_settings(record_id)
@@ -5007,6 +5014,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif text == "💸 Withdraw":
         with flask_app.app_context():
             settings = child_settings(record_id)
+            withdrawal_enabled = settings.get("withdrawal_enabled", True) is not False
             payment_channel = settings.get("payment_channel")
             owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium = bool(owner and owner.is_premium)
@@ -5021,6 +5029,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 BotTaskCompletion.status == "approved",
                 BotTaskCompletion.task_key.in_(active_task_keys or ["__no_active_tasks__"])
             ).count()
+        if not withdrawal_enabled:
+            await update.effective_message.reply_text("💳 Withdrawals are currently turned off by the bot owner.")
+            return
         if not payment_channel and not owner_is_premium:
             await update.effective_message.reply_text(
                 "⚠️ Withdrawal Unavailable. The bot owner has not set a Payment Channel.",
