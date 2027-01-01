@@ -1245,36 +1245,27 @@ def child_config_item_label(settings, key, kind):
     return child_menu_label(settings, key) + (" ❌" if removed else "")
 
 
-def child_config_items_keyboard(settings, kind, style):
+def child_config_items_keyboard(settings, kind, style=None):
+    # The configuration picker is always inline; kind identifies the actual active user menu.
     keys = (["account", "invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics"]
             if kind == "keypad" else ["invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics", "refresh"])
-    if style == "inline":
-        rows = [[InlineKeyboardButton(
-            child_config_item_label(settings, key, kind),
-            callback_data=f"user:config:item:{kind}:{key}"
-        )] for key in keys]
-        rows.append([InlineKeyboardButton("⬅️ Back", callback_data="user:admin_config")])
-        return InlineKeyboardMarkup(rows)
-    labels = [child_config_item_label(settings, key, kind) for key in keys]
-    rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
-    rows.append(["⬅️ Back"])
-    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
+    rows = [[InlineKeyboardButton(
+        child_config_item_label(settings, key, kind),
+        callback_data=f"user:config:item:{kind}:{key}"
+    )] for key in keys]
+    rows.append([InlineKeyboardButton("⬅️ Back", callback_data="user:admin_config")])
+    return InlineKeyboardMarkup(rows)
 
 
-def child_config_item_action_keyboard(settings, kind, key, style):
+def child_config_item_action_keyboard(settings, kind, key, style=None):
     field = "removed_menu_items" if kind == "keypad" else "removed_inline_menu_items"
     removed = key in set(settings.get(field) or [])
     toggle_label = "➕ Add" if removed else "🗑 Remove"
-    if style == "inline":
-        return InlineKeyboardMarkup([
-            [InlineKeyboardButton("✏️ Rename", callback_data=f"user:config:rename:{kind}:{key}"),
-             InlineKeyboardButton(toggle_label, callback_data=f"user:config:toggle:{kind}:{key}")],
-            [InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:menu:{kind}")]
-        ])
-    return ReplyKeyboardMarkup([
-        ["✏️ Rename", toggle_label],
-        ["⬅️ Back"]
-    ], resize_keyboard=True, is_persistent=True)
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✏️ Rename", callback_data=f"user:config:rename:{kind}:{key}"),
+         InlineKeyboardButton(toggle_label, callback_data=f"user:config:toggle:{kind}:{key}")],
+        [InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:menu:{kind}")]
+    ])
 
 
 def child_config_root_keyboard(style):
@@ -2711,11 +2702,11 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         with flask_app.app_context():
             settings = child_settings(record_id)
         style = settings.get("menu_style", "keypad")
-        context.user_data["child_state"] = "config_menu_items" if style == "keypad" else None
+        context.user_data["child_state"] = None
         kind = "keypad" if style == "keypad" else "inline"
         await q.message.reply_text(
-            "🏠 MAIN MENU CONFIGURATION\n\nChoose an item. Removed items are marked ❌ and can be added back.",
-            reply_markup=child_config_items_keyboard(settings, kind, style)
+            "🏠 MAIN MENU CONFIGURATION\n\nChoose an item to edit. Removed items are marked ❌ and can be added back.",
+            reply_markup=child_config_items_keyboard(settings, kind)
         )
         return
 
@@ -2726,10 +2717,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings = child_settings(record_id)
         style = settings.get("menu_style", "keypad")
         kind = "keypad" if style == "keypad" else "inline"
-        context.user_data["child_state"] = "config_menu_items" if style == "keypad" else None
+        context.user_data["child_state"] = None
         await q.message.reply_text(
-            "🏠 MAIN MENU CONFIGURATION\n\nChoose an item. Removed items are marked ❌ and can be added back.",
-            reply_markup=child_config_items_keyboard(settings, kind, style)
+            "🏠 MAIN MENU CONFIGURATION\n\nChoose an item to edit. Removed items are marked ❌ and can be added back.",
+            reply_markup=child_config_items_keyboard(settings, kind)
         )
         return
 
@@ -2741,11 +2732,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.answer("Invalid menu item.", show_alert=True); return
         with flask_app.app_context():
             settings = child_settings(record_id)
-        style = settings.get("menu_style", "keypad")
-        context.user_data["child_state"] = f"config_item_action:{kind}:{key}" if style == "keypad" else None
+        context.user_data["child_state"] = None
         await q.message.reply_text(
             f"⚙️ {child_config_item_label(settings, key, kind)}\n\nWhat would you like to do?",
-            reply_markup=child_config_item_action_keyboard(settings, kind, key, style)
+            reply_markup=child_config_item_action_keyboard(settings, kind, key)
         )
         return
 
@@ -2764,9 +2754,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             else: removed.add(key); action = "removed"
             settings[field] = sorted(removed); config.settings = settings; db.session.commit()
             style = settings.get("menu_style", "keypad")
+        context.user_data["child_state"] = None
         await q.message.reply_text(
             f"✅ Menu item {action}.",
-            reply_markup=child_config_items_keyboard(settings, kind, style)
+            reply_markup=child_config_items_keyboard(settings, kind)
         )
         return
 
@@ -2778,8 +2769,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["child_state"] = f"config_rename:{kind}:{key}"
         with flask_app.app_context():
             style = child_settings(record_id).get("menu_style", "keypad")
-        back_markup = (InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:item:{kind}:{key}")]])
-                       if style == "inline" else ReplyKeyboardMarkup([["⬅️ Back"]], resize_keyboard=True, is_persistent=True))
+        back_markup = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:item:{kind}:{key}")]])
         await q.message.reply_text(
             "✏️ RENAME MENU ITEM\n\nEnter the new name (maximum 48 characters).",
             reply_markup=back_markup
@@ -3997,18 +3987,20 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         style = settings.get("menu_style", "keypad")
         context.user_data["child_state"] = "config_menu_items" if style == "keypad" else None
         await update.effective_message.reply_text("✅ Main menu item renamed.",
-            reply_markup=child_config_items_keyboard(settings, kind, style))
+            reply_markup=child_config_items_keyboard(settings, kind))
         return
 
     if state == "config_root":
         if uid != owner_id:
             context.user_data.pop("child_state", None); return
         if text == "🏠 Main Menu":
-            context.user_data["child_state"] = "config_menu_items"
+            context.user_data["child_state"] = None
             with flask_app.app_context(): settings = child_settings(record_id)
+            style = settings.get("menu_style", "keypad")
+            kind = "keypad" if style == "keypad" else "inline"
             await update.effective_message.reply_text(
-                "🏠 MAIN MENU CONFIGURATION\n\nChoose an item. Removed items are marked ❌ and can be added back.",
-                reply_markup=child_config_items_keyboard(settings, "keypad", "keypad"))
+                "🏠 MAIN MENU CONFIGURATION\n\nChoose an item to edit. Removed items are marked ❌ and can be added back.",
+                reply_markup=child_config_items_keyboard(settings, kind))
         elif text == "💳 Payment Watermark":
             context.user_data["child_state"] = "config_watermark_menu"
             with flask_app.app_context(): settings = child_settings(record_id)
