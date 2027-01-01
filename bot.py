@@ -1479,6 +1479,7 @@ WITHDRAWAL_FORMATS = {
 }
 
 def withdrawal_settings_keyboard(settings, premium):
+    approval = bool(settings.get("approve_withdrawals"))
     rows = [
         [InlineKeyboardButton("🟢 Turn On Withdrawal", callback_data="user:wd:enable:on"),
          InlineKeyboardButton("🔴 Turn Off Withdrawal", callback_data="user:wd:enable:off")],
@@ -1490,6 +1491,9 @@ def withdrawal_settings_keyboard(settings, premium):
          InlineKeyboardButton("🗑 Remove Withdrawal Photo", callback_data="user:wd:photo:remove")],
         [InlineKeyboardButton("📝 Set Withdrawal Format", callback_data="user:wd:format")],
     ]
+    if premium:
+        rows.append([InlineKeyboardButton("🔴 Turn Off Approve Withdrawals" if approval else "🟢 Turn On Approve Withdrawals",
+                                          callback_data="user:wd:approval:" + ("off" if approval else "on"))])
     rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
     return InlineKeyboardMarkup(rows)
 
@@ -1504,6 +1508,7 @@ async def show_withdrawal_settings(message, context):
         "💳 WITHDRAWAL SETTINGS\n\n"
         f"Withdrawal: {withdrawal_state}\n"
         f"Withdrawal Account: {settings.get('payment_channel', {}).get('title', 'Not set') if isinstance(settings.get('payment_channel'), dict) else 'Not set'}\n"
+        f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') is not None else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') if settings.get('daily_withdrawal_count_limit') is not None else 'Not set'}",
         reply_markup=withdrawal_settings_keyboard(settings, premium))
@@ -3481,6 +3486,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if data.startswith("user:withdrawreview:"):
         if uid != child_admin_id(context):
             return
+        with flask_app.app_context():
+            owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
+            owner_is_premium = bool(owner and owner.is_premium)
+        if not owner_is_premium:
+            await q.answer("Withdrawal approval is a Premium feature.", show_alert=True)
+            return
         parts = data.split(":")
         if len(parts) != 4 or not parts[2].isdigit() or parts[3] not in ("approve", "decline"):
             return
@@ -4248,9 +4259,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not payment_destination:
                 await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner must configure a Payment Channel before withdrawals can be requested.")
                 return
-            # Every withdrawal is first posted as PENDING to the Payment Channel.
-            # It becomes PAID or REJECTED only after the owner reviews it.
-            needs_approval=True
+            # Free owners always receive pending requests without premium review controls.
+            # Premium owners can enable manual approval; otherwise their requests are auto-paid.
+            needs_approval = (not owner_is_premium) or bool(settings.get("approve_withdrawals"))
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -4268,12 +4279,13 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         try:
             if needs_approval:
-                owner_text=(f"💸 WITHDRAWAL APPROVAL REQUEST\n\nUser: {q.from_user.full_name}\nUser ID: {uid}\n"
-                    f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
+                owner_text=(f"💸 WITHDRAWAL " + ("APPROVAL REQUEST" if owner_is_premium else "PENDING NOTICE") +
+                    f"\n\nUser ID: {uid}\nAmount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
                     f"Net Amount: {child_money(preview['net'])}\nWallet: {preview['account']}\nRequest ID: {request_id}")
-                admin_notice = await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=InlineKeyboardMarkup([[
+                review_markup = InlineKeyboardMarkup([[
                     InlineKeyboardButton("✅ Approve",callback_data=f"user:withdrawreview:{request_id}:approve"),
-                    InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]]))
+                    InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]]) if owner_is_premium else None
+                admin_notice = await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=review_markup)
                 with flask_app.app_context():
                     saved_request = db.session.get(BotWithdrawal, request_id)
                     if saved_request:
