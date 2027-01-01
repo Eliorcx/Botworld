@@ -1266,6 +1266,7 @@ def child_channel_settings_markup(record_id, owner_id):
         owner = User.query.filter_by(telegram_id=int(owner_id)).first()
         premium = bool(owner and owner.is_premium)
     rows = [
+        [InlineKeyboardButton("🔐 Channel Security" + (" 🟢" if settings.get("channel_security_enabled") else " ⚪"), callback_data="user:channel_security")],
         [InlineKeyboardButton("➕ Add Force Join Channel", callback_data="user:channel_add:force"),
          InlineKeyboardButton("➖ Remove Force Join Channel", callback_data="user:channel_list:force")],
         [InlineKeyboardButton("➕ Add Normal Channel", callback_data="user:channel_add:normal"),
@@ -1298,6 +1299,7 @@ async def show_child_channel_settings(message, context):
     summary = [
         "⚙️ CHANNEL SETTINGS",
         "",
+        f"🔐 Channel Security: {'ON' if settings.get('channel_security_enabled') else 'OFF'}",
         f"📢 Developer Channel: @Elior_updates",
         f"➕ Force Join Channels: {len(force)}",
         f"➕ Normal Channels: {len(normal)}",
@@ -1306,7 +1308,7 @@ async def show_child_channel_settings(message, context):
         f"🔢 WhatsApp Appearance Count: {appearance}",
     ]
     if not premium:
-        summary.append("\n🔒 Remove Payment Channel is available to Premium owners only.")
+        summary.append("\n🔒 Premium is required for Channel Security and Remove Payment Channel.")
     await message.reply_text(
         "\n".join(summary),
         reply_markup=child_channel_settings_markup(record_id, owner_id)
@@ -1637,6 +1639,56 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         context.user_data.pop("child_state", None)
         await show_child_channel_settings(q.message, context)
+        return
+
+    if data == "user:channel_security":
+        if uid != child_admin_id(context):
+            return
+        with flask_app.app_context():
+            owner = User.query.filter_by(telegram_id=uid).first()
+            if not owner or not owner.is_premium:
+                await q.answer("Channel Security is available to Premium owners only.", show_alert=True)
+                return
+            enabled = bool(child_settings(record_id).get("channel_security_enabled"))
+        description = (
+            "🔐 CHANNEL SECURITY\n\n"
+            "When an invited user leaves even ONE monitored channel "
+            "(Developer, Force Join, or Payment), their inviter's referral reward "
+            "is deducted once. The user must rejoin every required channel and tap "
+            "I've Joined before menu access is restored. Normal Channels are excluded.\n\n"
+            f"Status: {'ON' if enabled else 'OFF'}"
+        )
+        await q.message.reply_text(description, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🟢 Turn On", callback_data="user:channel_security:on"),
+             InlineKeyboardButton("🔴 Turn Off", callback_data="user:channel_security:off")],
+            [InlineKeyboardButton("⬅️ Channel Settings", callback_data="user:admin_channels")]
+        ]))
+        return
+
+    if data in ("user:channel_security:on", "user:channel_security:off"):
+        if uid != child_admin_id(context):
+            return
+        with flask_app.app_context():
+            owner = User.query.filter_by(telegram_id=uid).first()
+            if not owner or not owner.is_premium:
+                await q.answer("Channel Security is available to Premium owners only.", show_alert=True)
+                return
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            settings["channel_security_enabled"] = data.endswith(":on")
+            config.settings = settings
+            db.session.commit()
+            enabled = settings["channel_security_enabled"]
+        await q.message.reply_text(
+            "✅ Channel Security turned " + ("ON." if enabled else "OFF."),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🔐 Channel Security", callback_data="user:channel_security"),
+                InlineKeyboardButton("⬅️ Channel Settings", callback_data="user:admin_channels")
+            ]])
+        )
         return
 
     if data.startswith("user:channel_add:"):
