@@ -127,6 +127,18 @@ class BotAdmin(db.Model):
     )
 
 
+class AdminActionLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    admin_telegram_id = db.Column(db.BigInteger, nullable=False, index=True)
+    action = db.Column(db.String(300), nullable=False)
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        index=True
+    )
+
+
 class BotUser(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
