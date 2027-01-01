@@ -1266,7 +1266,6 @@ def child_channel_settings_markup(record_id, owner_id):
         owner = User.query.filter_by(telegram_id=int(owner_id)).first()
         premium = bool(owner and owner.is_premium)
     rows = [
-        [InlineKeyboardButton("🔐 Channel Security" + (" 🟢" if settings.get("channel_security_enabled") else " ⚪"), callback_data="user:channel_security")],
         [InlineKeyboardButton("➕ Add Force Join Channel", callback_data="user:channel_add:force"),
          InlineKeyboardButton("➖ Remove Force Join Channel", callback_data="user:channel_list:force")],
         [InlineKeyboardButton("➕ Add Normal Channel", callback_data="user:channel_add:normal"),
@@ -1274,6 +1273,10 @@ def child_channel_settings_markup(record_id, owner_id):
         [InlineKeyboardButton("💳 Add Payment Channel", callback_data="user:channel_add:payment")],
     ]
     if premium:
+        rows.insert(0, [InlineKeyboardButton(
+            "🔐 Channel Security" + (" 🟢" if settings.get("channel_security_enabled") else " ⚪"),
+            callback_data="user:channel_security"
+        )])
         rows.append([InlineKeyboardButton("➖ Remove Payment Channel", callback_data="user:channel_remove:payment")])
     rows.extend([
         [InlineKeyboardButton("➕ Add WhatsApp Channel", callback_data="user:channel_add:whatsapp"),
