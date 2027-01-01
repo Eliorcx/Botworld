@@ -1817,11 +1817,16 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
         settings = child_settings(record_id) if record_id is not None else {}
         previous = (BotUser.query.filter_by(bot_id=record_id, telegram_id=telegram_user.id).first()
                     if record_id is not None and telegram_user is not None else None)
-        old_menu_id = previous.menu_message_id if previous else None
-        old_menu_chat_id = previous.menu_chat_id if previous else None
+        old_menu_id = (previous.menu_message_id if previous and previous.menu_message_id
+                       else context.user_data.get("child_main_menu_message_id") if context is not None else None)
+        old_menu_chat_id = (previous.menu_chat_id if previous and previous.menu_chat_id
+                            else context.user_data.get("child_main_menu_chat_id") if context is not None else None)
     style = settings.get("menu_style", "keypad")
+    removal_notice = None
     if style == "inline":
-        await context.bot.send_message(chat_id=message.chat_id, text="Updating menu…", reply_markup=ReplyKeyboardRemove())
+        removal_notice = await context.bot.send_message(
+            chat_id=message.chat_id, text="Updating menu…", reply_markup=ReplyKeyboardRemove()
+        )
     if old_menu_id and old_menu_chat_id:
         try:
             await context.bot.delete_message(chat_id=int(old_menu_chat_id), message_id=int(old_menu_id))
@@ -1850,6 +1855,11 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
                 user.menu_message_id = sent_menu.message_id
                 user.menu_chat_id = sent_menu.chat_id
                 db.session.commit()
+    if removal_notice:
+        try:
+            await context.bot.delete_message(chat_id=removal_notice.chat_id, message_id=removal_notice.message_id)
+        except Exception:
+            pass
 
 
 async def verify_created_bot_member(user_details):
@@ -3063,8 +3073,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             db.session.commit()
         with flask_app.app_context():
             menu_owner = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
-            old_menu_id = menu_owner.menu_message_id if menu_owner else context.user_data.get("child_main_menu_message_id")
-            old_menu_chat_id = menu_owner.menu_chat_id if menu_owner else context.user_data.get("child_main_menu_chat_id") or q.message.chat_id
+            old_menu_id = (menu_owner.menu_message_id if menu_owner and menu_owner.menu_message_id
+                           else context.user_data.get("child_main_menu_message_id"))
+            old_menu_chat_id = (menu_owner.menu_chat_id if menu_owner and menu_owner.menu_chat_id
+                               else context.user_data.get("child_main_menu_chat_id") or q.message.chat_id)
         name = context.application.bot_data.get("botworld_name", "this bot")
         removal_notice = None
 
