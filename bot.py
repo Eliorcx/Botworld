@@ -1990,6 +1990,8 @@ async def resolve_child_admin_channel(bot, link, require_admin=True):
             raise PermissionError("Please add this bot to the channel as an administrator, then try again.") from exc
         if member.status not in ("administrator", "creator"):
             raise PermissionError("Please make this bot an administrator in that channel, then try again.")
+        if member.status == "administrator" and getattr(member, "can_post_messages", True) is False:
+            raise PermissionError("This bot is an administrator but cannot post messages in that channel. Enable permission to post messages.")
     return {
         "chat_id": int(chat.id),
         "title": str(chat.title or chat.username or chat_ref),
@@ -4277,7 +4279,17 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                         except Exception:
                             log.exception("Could not notify owner about failed pending payment-channel delivery for withdrawal %s", request_id)
             elif payment_destination:
-                await send_withdrawal_status(context.bot, payment_destination, "paid", created_withdrawal, created_user, context)
+                try:
+                    await send_withdrawal_status(context.bot, payment_destination, "paid", created_withdrawal, created_user, context)
+                except Exception as exc:
+                    log.exception("Could not send paid receipt to payment channel for withdrawal %s", request_id)
+                    try:
+                        await context.bot.send_message(
+                            chat_id=child_admin_id(context),
+                            text=f"⚠️ Withdrawal WD-{request_id} was recorded, but Telegram could not post its payment notification to the configured Payment Channel. Error: {str(exc)[:700]}\\n\\nCheck that the channel is still accessible and this bot can post messages there."
+                        )
+                    except Exception:
+                        log.exception("Could not notify owner about failed paid payment-channel delivery for withdrawal %s", request_id)
                 await context.bot.send_message(chat_id=uid, text="✅ Your withdrawal has been submitted for payment.")
         except Exception:
             log.exception("Could not route created-bot withdrawal notification")
@@ -5220,6 +5232,21 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         kind = "force" if state == "channel_add_force_link" else "normal" if state == "channel_add_normal_link" else "payment"
         if kind in ("force", "normal"):
             channel["title"] = context.user_data.pop("pending_channel_title", None) or channel["title"]
+        if kind == "payment":
+            # Test an actual post before saving this as the withdrawal destination.
+            try:
+                await context.bot.send_message(
+                    chat_id=int(channel["chat_id"]),
+                    text="✅ Payment Channel connected successfully. Withdrawal notifications from this bot will appear here."
+                )
+            except Exception as exc:
+                log.exception("Payment Channel posting test failed for bot %s", record_id)
+                await update.effective_message.reply_text(
+                    "❌ Telegram did not allow this bot to post in that channel. "
+                    "Make sure the bot is an administrator with permission to post messages, then add it again.\n\n"
+                    f"Telegram error: {str(exc)[:500]}"
+                )
+                return
         with flask_app.app_context():
             config = BotConfiguration.query.filter_by(bot_id=record_id).first()
             if not config:
