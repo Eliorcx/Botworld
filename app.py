@@ -706,10 +706,37 @@ def connect_bot(user):
     ).first()
 
     if existing:
+        # A Telegram bot ID is globally unique. Only its original BOT WORLD
+        # owner may reconnect it; never transfer another user's bot record.
+        if existing.owner_id != user.id:
+            return jsonify({
+                "ok": False,
+                "error": "This bot is already connected to another BOT WORLD account."
+            }), 409
+
+        was_disconnected = bool(existing.deleted or not existing.active)
+        existing.name = telegram_bot.get("first_name", "Bot")
+        existing.username = telegram_bot.get("username") or existing.username
+        existing.encrypted_token = encrypt_token(token)
+        existing.deleted = False
+        existing.active = True
+
+        # Keep all existing bot settings and user data. Create only a missing
+        # configuration row for records created by older BOT WORLD versions.
+        configuration = BotConfiguration.query.filter_by(bot_id=existing.id).first()
+        if not configuration:
+            db.session.add(BotConfiguration(bot_id=existing.id, settings={}))
+
+        db.session.commit()
         return jsonify({
-            "ok": False,
-            "error": "This bot is already registered."
-        }), 409
+            "ok": True,
+            "message": (
+                "Bot reconnected successfully."
+                if was_disconnected else "Bot is already connected."
+            ),
+            "reconnected": was_disconnected,
+            "bot": bot_to_dict(existing)
+        })
 
     bot = CreatedBot(
         bot_id=int(telegram_bot["id"]),
@@ -732,6 +759,7 @@ def connect_bot(user):
     return jsonify({
         "ok": True,
         "message": "Bot connected successfully.",
+        "reconnected": False,
         "bot": bot_to_dict(bot)
     })
 
