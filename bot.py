@@ -667,8 +667,23 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 target.premium_until = None
                 target.premium_activated_by = None
                 disabled_target_id = target.telegram_id
-                result = "✅ Premium disabled successfully."
-                notice = "Your Premium has been disabled."
+                disabled_target_name = target.first_name or "User"
+                disabled_target_special_id = target.special_id
+                disabled_target_username = target.username
+                result = "Premium disabled successfully."
+                notice = (
+                    "➖ PREMIUM DISABLED\n\n"
+                    f"Hello {disabled_target_name},\n\n"
+                    "Your BOT WORLD Premium subscription has been disabled by the owner.\n\n"
+                    "👤 ACCOUNT DETAILS\n"
+                    f"Name: {disabled_target_name}\n"
+                    f"Username: @{disabled_target_username or 'Not set'}\n"
+                    f"Special User ID: {disabled_target_special_id}\n"
+                    f"Telegram ID: {disabled_target_id}\n\n"
+                    "💳 Current Plan: Free\n"
+                    "⭐ Premium Status: Inactive\n\n"
+                    "Your account remains active on the Free plan."
+                )
             elif state == "ban_user":
                 context.user_data["target_user_id"] = target.id
                 context.user_data["state"] = "ban_reason"
@@ -698,12 +713,19 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await context.bot.edit_message_text("Your Premium has been disabled.", chat_id=countdown_chat_id, message_id=countdown_message_id)
                 except Exception:
                     log.exception("Could not update disabled Premium countdown")
-        await update.effective_message.reply_text(result, reply_markup=admin_kb())
-        if notice:
+        if state == "disable_premium":
             try:
                 await context.bot.send_message(target_id, notice)
             except Exception:
-                pass
+                log.exception("Premium disabled but notification could not be delivered to user %s", target_id)
+            await update.effective_message.reply_text("Premium disabled successfully.", reply_markup=admin_kb())
+        else:
+            await update.effective_message.reply_text(result, reply_markup=admin_kb())
+            if notice:
+                try:
+                    await context.bot.send_message(target_id, notice)
+                except Exception:
+                    log.exception("Could not notify target user %s", target_id)
         return
 
     if state == "premium_duration":
@@ -723,6 +745,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             activation_target_id = target.telegram_id
             activation_target_name = target.first_name or target.special_id
             activation_target_special_id = target.special_id
+            activation_target_username = target.username
             db.session.commit()
         clear_flow(context)
         countdowns = context.application.bot_data.setdefault("premium_countdowns", {})
@@ -733,11 +756,28 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.edit_message_text("♻️ PREMIUM COUNTDOWN REPLACED\n\nA new Premium activation has replaced this countdown.", chat_id=previous[1], message_id=previous[2])
             except Exception:
                 log.exception("Could not close previous Premium countdown")
-        sent = await context.bot.send_message(
-            chat_id=update.effective_chat.id,
-            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\n\nUser: {activation_target_name} ({activation_target_special_id})\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
-        task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
-        countdowns[activation_target_id] = (task, sent.chat_id, sent.message_id)
+        activation_notice = (
+            "💎 PREMIUM ACTIVATED SUCCESSFULLY\n\n"
+            f"Hello {activation_target_name},\n\n"
+            "Premium has been activated on your BOT WORLD account.\n\n"
+            "👤 ACCOUNT DETAILS\n"
+            f"Name: {activation_target_name}\n"
+            f"Username: @{activation_target_username or 'Not set'}\n"
+            f"Special User ID: {activation_target_special_id}\n"
+            f"Telegram ID: {activation_target_id}\n\n"
+            "💳 Plan: Premium\n"
+            f"⏳ Duration: {text}\n"
+            f"📅 Expiry: {context_duration(expiry)}\n"
+            f"⌛ Time remaining: {remaining_label(expiry)}\n\n"
+            "Thank you for using BOT WORLD."
+        )
+        try:
+            sent = await context.bot.send_message(chat_id=activation_target_id, text=activation_notice)
+            task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
+            countdowns[activation_target_id] = (task, sent.chat_id, sent.message_id)
+        except Exception:
+            log.exception("Premium activated but notification could not be delivered to user %s", activation_target_id)
+        await update.effective_message.reply_text("Premium activated successfully.", reply_markup=admin_kb())
         return
 
     if state == "ban_reason":
