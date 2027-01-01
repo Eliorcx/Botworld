@@ -531,7 +531,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(uid) else main_kb())
         return
 
-    if state == "support_message" and not is_owner(uid):
+    if state == "support_message":
         try:
             with flask_app.app_context():
                 user = User.query.filter_by(telegram_id=uid).first()
@@ -614,7 +614,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(f"✅ BOT CONNECTED\n\nName: {item.name}\nUsername: @{item.username}", reply_markup=main_kb())
         return
 
-    if state == "user_reply" and not is_owner(uid):
+    if state == "user_reply":
         try:
             with flask_app.app_context():
                 user = User.query.filter_by(telegram_id=uid).first()
