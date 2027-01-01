@@ -135,6 +135,7 @@ class BotUser(db.Model):
     first_name = db.Column(db.String(150))
     balance = db.Column(db.Numeric(18, 2), nullable=False, default=0)
     referred_by = db.Column(db.Integer, db.ForeignKey("bot_user.id"))
+    channel_verified = db.Column(db.Boolean, nullable=False, default=False)
     admin_notice_sent = db.Column(db.Boolean, nullable=False, default=False)
     bonus_next_at = db.Column(db.DateTime(timezone=True))
     saved_withdrawal_account = db.Column(db.String(300))
@@ -726,6 +727,9 @@ def initialize_database():
             },
             "created_bot": {
                 "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
+            },
+            "bot_user": {
+                "channel_verified": "BOOLEAN NOT NULL DEFAULT FALSE"
             }
         }
         for table_name, columns in migrations.items():
