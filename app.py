@@ -550,6 +550,10 @@ def miniapp_verify_api():
         telegram_user = json.loads(parsed.get("user", "{}"))
         if int(telegram_user.get("id") or 0) != int(session.telegram_id):
             raise ValueError("This verification link belongs to a different Telegram account.")
+        # Persist verification before sending the Continue button so a fast tap
+        # cannot race the database commit in the callback handler.
+        session.verified_at = now
+        db.session.commit()
         telegram_request("sendMessage", child_token, {
             "chat_id": int(session.telegram_id),
             "text": "✅ You have been verified.\n\nTap Continue to Bot to open the main menu.",
@@ -568,8 +572,6 @@ def miniapp_verify_api():
         app.logger.exception("Could not send the verification result to Telegram")
         return jsonify({"ok": False, "error": "Telegram could not receive the verification result. Please reopen the button."}), 502
 
-    session.verified_at = now
-    db.session.commit()
     return jsonify({"ok": True, "message": "Telegram identity verified."}), 200
 
 
