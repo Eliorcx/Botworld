@@ -207,6 +207,7 @@ class AppSetting(db.Model):
 
 class GiftCode(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=True, index=True)
     code = db.Column(db.String(32), unique=True, nullable=False, index=True)
     max_uses = db.Column(db.Integer, nullable=False)
     amount = db.Column(db.Numeric(18, 2), nullable=False)
@@ -767,6 +768,9 @@ def initialize_database():
             },
             "gift_code_redemption": {
                 "telegram_id": "BIGINT"
+            },
+            "gift_code": {
+                "bot_id": "INTEGER REFERENCES created_bot(id)"
             }
         }
         for table_name, columns in migrations.items():
