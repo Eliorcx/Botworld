@@ -2354,8 +2354,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     display_name = (user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
                 rows.append([InlineKeyboardButton("👤 "+display_name, callback_data="user:admin_manage:noop"),
                              InlineKeyboardButton("➖ Remove", callback_data=f"user:admin_manage:remove:{admin.telegram_id}")])
+            if not admins_now:
+                rows.append([InlineKeyboardButton("No admins have been added", callback_data="user:admin_manage:noop")])
             rows.append([InlineKeyboardButton("⬅️ Admin Management", callback_data="user:admin_manage:open")])
-            await q.message.reply_text("➖ REMOVE ADMIN\\n\\nChoose an admin by name:", reply_markup=InlineKeyboardMarkup(rows or [[InlineKeyboardButton("No admins added",callback_data="user:admin_manage:noop")],[InlineKeyboardButton("⬅️ Back",callback_data="user:admin_manage:open")]]))
+            await q.message.reply_text("➖ REMOVE ADMIN\\n\\nChoose an admin by name:", reply_markup=InlineKeyboardMarkup(rows))
             return
         if action == "noop": return
         if action == "remove" and len(action_parts) == 4 and action_parts[3].isdigit():
