@@ -370,6 +370,37 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     log.exception("Could not fully stop deleted created bot %s", bot_record_id)
             await q.edit_message_text(f"✅ {bot_label} was deleted from your bot list.")
             return
+    if data.startswith("inbox:seen:") and is_owner(uid):
+        try:
+            item_id = int(data.rsplit(":", 1)[1])
+        except (TypeError, ValueError):
+            await q.message.reply_text("This support request could not be identified.")
+            return
+        with flask_app.app_context():
+            item = db.session.get(InboxMessage, item_id)
+            if not item or item.category != "support" or item.status != "active":
+                valid = False
+            else:
+                support = SupportMessage.query.filter_by(
+                    user_id=item.user_id, message=item.message
+                ).order_by(SupportMessage.created_at.desc()).first()
+                if support:
+                    support.is_read = True
+                valid = True
+                db.session.commit()
+        if not valid:
+            await q.message.reply_text("This support request is no longer waiting for review.")
+            return
+        clear_flow(context)
+        context.user_data["inbox_reply_id"] = item_id
+        context.user_data["state"] = "inbox_reply"
+        try:
+            await q.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        await q.message.reply_text("👁 Marked as seen. Type your reply to the user now.", reply_markup=admin_kb())
+        return
+
     if data.startswith("inbox:") and is_owner(uid):
         parts = data.split(":")
         if len(parts) == 3 and parts[1] == "category" and parts[2] in ("appeals", "support", "responses"):
@@ -560,10 +591,15 @@ async def show_inbox_item(bot, chat_id, item_id):
         f"Received: {stamp}\n\n"
         f"{snapshot['message']}"
     )
-    keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("↩️ Reply", callback_data=f"inbox:reply:{snapshot['id']}"),
-        InlineKeyboardButton("⏭ Ignore", callback_data=f"inbox:ignore:{snapshot['id']}")
-    ]])
+    if snapshot["category"] == "support":
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("👁 Seen", callback_data=f"inbox:seen:{snapshot['id']}")
+        ]])
+    else:
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("↩️ Reply", callback_data=f"inbox:reply:{snapshot['id']}"),
+            InlineKeyboardButton("⏭ Ignore", callback_data=f"inbox:ignore:{snapshot['id']}")
+        ]])
     await bot.send_message(chat_id, body[:4000], reply_markup=keyboard)
 
 
@@ -646,6 +682,108 @@ async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton(f"↩️ User Responses ({counts['responses']})", callback_data="inbox:category:responses")]
     ])
     await update.effective_message.reply_text("📥 BOT WORLD INBOX\n\nChoose a queue. Each message is handled one at a time.", reply_markup=keyboard)
+
+def botworld_support_answer(message):
+    """Rule-based BOT WORLD support knowledge. No external AI/API is used."""
+    q = re.sub(r"[^a-z0-9@+]+", " ", (message or "").lower()).strip()
+    if not q:
+        return None
+    escalation_terms = (
+        "banned", "unban", "blocked my account", "account restricted",
+        "payment", "transfer", "receipt", "premium not", "premium didn't",
+        "premium didnt", "i bought", "i purchased", "withdrawal failed",
+        "withdraw failed", "money missing", "wrong balance", "refund",
+        "not responding", "not working", "error", "bug", "failed",
+        "failure", "complaint", "please review"
+    )
+    if any(term in q for term in escalation_terms):
+        return None
+    if any(x in q for x in ("premium", "upgrade", "subscription", "benefits")):
+        return (
+            "💎 BOT WORLD PREMIUM\n\n"
+            "Premium unlocks expanded bot creation, removes the BOT WORLD watermark, "
+            "offers customizable statistics, removes the usual channel restrictions, "
+            "and unlocks Premium features such as Channel Security and Auto Approval. "
+            "Premium owners can also remove the Developer Channel from their created "
+            "bots' join requirements.\n\n"
+            "To purchase Premium, contact @Elior_plus. After payment, an admin must "
+            "review and activate your Premium."
+        )
+    if any(x in q for x in ("create bot", "make a bot", "connect bot", "new bot", "botfather", "add my bot")):
+        return (
+            "🤖 HOW TO CREATE A BOT\n\n"
+            "1. Open @BotFather and send /newbot.\n"
+            "2. Choose your bot's display name.\n"
+            "3. Choose a unique username ending in bot.\n"
+            "4. Copy the API token from BotFather.\n"
+            "5. Return to BOT WORLD, choose Create Bot, and paste the token.\n\n"
+            "BOT WORLD validates the token and connects the bot. Keep your token private."
+        )
+    if any(x in q for x in ("my bots", "manage bot", "delete bot", "remove bot", "disconnect bot", "reconnect bot")):
+        return (
+            "📂 MY BOTS\n\nOpen My Bots to view connected bots. Use Delete beside a bot "
+            "to disconnect it. To reconnect a previously deleted bot, open Create Bot "
+            "and submit a valid token for that same Telegram bot. Its saved settings "
+            "and user records are preserved."
+        )
+    if any(x in q for x in ("withdraw", "withdrawal", "payout", "payment channel", "auto approval")):
+        return (
+            "💸 WITHDRAWALS\n\nWithdrawals are configured inside each created bot's "
+            "admin settings. When Auto Approval is off, requests go to the configured "
+            "Payment Channel as PENDING. When Premium Auto Approval is on, the owner "
+            "reviews requests and the channel receives the final PAID or REJECTED receipt. "
+            "Account-specific payment or withdrawal problems need admin review."
+        )
+    if any(x in q for x in ("channel security", "force join", "required channel", "join channel", "developer channel")):
+        return (
+            "🔐 CHANNEL SETTINGS & SECURITY\n\nForce Join channels are channels users "
+            "must join before accessing a created bot. Channel Security is a Premium "
+            "feature that protects referral rewards when invitees leave protected "
+            "channels. A deduction happens once and can be restored when the invitee "
+            "rejoins all protected channels."
+        )
+    if any(x in q for x in ("referral", "invite", "invite link", "referrer", "refer")):
+        return (
+            "👥 INVITES & REFERRALS\n\nOpen the Invite section in your created bot "
+            "to access your referral link. Referral rewards and Channel Security rules "
+            "depend on the settings configured by that bot's owner."
+        )
+    if any(x in q for x in ("gift code", "redeem code", "redeem", "coupon")):
+        return (
+            "🎟 GIFT CODES\n\nOpen Gift Code in the created bot's user menu and enter "
+            "the code exactly as provided. Codes must be valid and have remaining uses. "
+            "If a valid code fails, send the code and error to Support for review."
+        )
+    if any(x in q for x in ("task", "complete task", "bonus", "reward")):
+        return (
+            "📋 TASKS & BONUSES\n\nOpen Tasks or Bonus in the created bot's menu to "
+            "view options made available by that bot's owner. Availability, requirements, "
+            "and rewards depend on the bot's configuration."
+        )
+    if any(x in q for x in ("statistics", "stats", "how many users")):
+        return (
+            "📊 STATISTICS\n\nBOT WORLD provides platform statistics, while each "
+            "created bot can have its own statistics view. Premium includes customizable "
+            "statistics. The figures shown depend on the bot and your permissions."
+        )
+    if any(x in q for x in ("special id", "user id", "telegram id", "my account", "account details")):
+        return (
+            "👤 ACCOUNT DETAILS\n\nChoose My Account from the BOT WORLD main menu "
+            "to view your Special User ID, Telegram ID, current plan, and Premium expiry."
+        )
+    if any(x in q for x in ("admin", "admin panel", "permissions", "admin permission")):
+        return (
+            "🛠 BOT ADMIN PANEL\n\nCreated-bot owners can open their bot's /admin "
+            "panel to manage available settings. Premium owners can configure additional "
+            "admin permissions. The central BOT WORLD /admin panel is reserved for its owner."
+        )
+    if any(x in q for x in ("support", "contact admin", "contact support", "help me")):
+        return (
+            "💬 Send your question here in BOT WORLD Support. I can explain BOT WORLD "
+            "features, and anything requiring an admin decision will be sent to the owner."
+        )
+    return None
+
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
@@ -775,8 +913,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"🤖 Total Bots Created: {total_created}\n🗑 Total Bots Deleted: {total_deleted}\n"
                     f"💎 Active Premium Users: {total_premium}\n\n👤 Created by Elior", reply_markup=main_kb())
             elif text == "💬 Support":
-                context.user_data["state"] = "support_message"
-                await update.effective_message.reply_text("💬 BOT WORLD SUPPORT\n\nSend your message here. Our admin will receive it and can reply directly.", reply_markup=main_kb())
+                context.user_data["state"] = "support_chat"
+                await update.effective_message.reply_text("💬 BOT WORLD SUPPORT\n\nSend your question or describe what you need. I can help with BOT WORLD features; anything requiring the owner's attention will be sent for admin review.", reply_markup=main_kb())
             elif text == "📢 Promotion":
                 await update.effective_message.reply_text("Coming Soon", reply_markup=main_kb())
         return
@@ -786,7 +924,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(uid) else main_kb())
         return
 
-    if state == "support_message":
+    if state == "support_chat":
+        answer = botworld_support_answer(text)
+        if answer:
+            await update.effective_message.reply_text(answer, reply_markup=main_kb())
+            return
         try:
             with flask_app.app_context():
                 user = User.query.filter_by(telegram_id=uid).first()
@@ -798,12 +940,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.commit()
                 queued_id = queued.id
             await notify_owner_of_inbox_item(context, queued_id)
-            clear_flow(context)
-            await update.effective_message.reply_text("✅ Your support message has been added to the BOT WORLD support queue.", reply_markup=main_kb())
+            await update.effective_message.reply_text(
+                "📩 Your message has been sent to our admin for review. We’ll get back to you as soon as possible.",
+                reply_markup=main_kb()
+            )
         except Exception:
             db.session.rollback()
             log.exception("Could not save support message from user %s", uid)
-            await update.effective_message.reply_text("❌ Your support message could not be saved. Please try again.", reply_markup=main_kb())
+            await update.effective_message.reply_text("❌ Your message could not be sent. Please try again.", reply_markup=main_kb())
         return
 
     if state == "appeal_message":
@@ -6011,6 +6155,60 @@ async def start_managed_bot(record_id: int):
             raise
 
 
+async def support_reminder_monitor(application: Application):
+    """Repeat active, unseen support requests every ten minutes until Seen."""
+    last_sent = {}
+    while True:
+        try:
+            await asyncio.sleep(60)
+            with flask_app.app_context():
+                pending = InboxMessage.query.filter_by(
+                    category="support", status="active"
+                ).order_by(InboxMessage.created_at.asc()).all()
+                snapshots = []
+                for item in pending:
+                    support = SupportMessage.query.filter_by(
+                        user_id=item.user_id, message=item.message
+                    ).order_by(SupportMessage.created_at.desc()).first()
+                    if not support or support.is_read:
+                        last_sent.pop(item.id, None)
+                        continue
+                    user = db.session.get(User, item.user_id)
+                    if user:
+                        snapshots.append({
+                            "id": item.id, "message": item.message,
+                            "name": user.first_name or "User",
+                            "username": user.username or "Not set",
+                            "special_id": user.special_id,
+                            "telegram_id": int(user.telegram_id)
+                        })
+            now = utcnow()
+            for row in snapshots:
+                if row["id"] not in last_sent:
+                    last_sent[row["id"]] = now
+                    continue
+                if (now - last_sent[row["id"]]).total_seconds() < 600:
+                    continue
+                markup = InlineKeyboardMarkup([[
+                    InlineKeyboardButton("👁 Seen", callback_data=f"inbox:seen:{row['id']}")
+                ]])
+                await application.bot.send_message(
+                    chat_id=int(OWNER_ID),
+                    text=(
+                        "🔔 REMINDER — REVIEW NEEDED\n\n"
+                        f"From: {row['name']}\nUsername: @{row['username']}\n"
+                        f"Special ID: {row['special_id']}\nTelegram ID: {row['telegram_id']}\n\n"
+                        f"{row['message']}"
+                    )[:4000],
+                    reply_markup=markup
+                )
+                last_sent[row["id"]] = now
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Support reminder monitor encountered an error")
+
+
 async def start_all_created_bots(application: Application):
     """Reconcile Premium expiry before restoring connected bots after a restart."""
     apply_premium_expiry_resets()
@@ -6031,10 +6229,20 @@ async def start_all_created_bots(application: Application):
     application.bot_data["premium_expiry_monitor"] = asyncio.create_task(
         premium_expiry_monitor(application)
     )
+    application.bot_data["support_reminder_monitor"] = asyncio.create_task(
+        support_reminder_monitor(application)
+    )
 
 
 async def stop_all_created_bots(application: Application):
     """Stop child polling applications cleanly during a process shutdown."""
+    support_task = application.bot_data.pop("support_reminder_monitor", None)
+    if support_task:
+        support_task.cancel()
+        try:
+            await support_task
+        except asyncio.CancelledError:
+            pass
     lifecycle_task = application.bot_data.pop("premium_expiry_monitor", None)
     if lifecycle_task:
         lifecycle_task.cancel()
