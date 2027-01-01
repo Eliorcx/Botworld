@@ -1383,7 +1383,9 @@ EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdr
 def earning_settings_text(values):
     fixed, percent, daily = values.get("withdrawal_fee"), values.get("withdrawal_percentage"), values.get("bonus_amount")
     welcome = values.get("welcome_bonus")
+    currency_symbol = CHILD_CURRENCY_SYMBOL.get()
     return ("💰 EARNING SETTINGS\n\n"
+        f"Currency: {currency_symbol}\n"
         f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
         f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
         f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
@@ -2379,6 +2381,7 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    child_set_currency_context(record_id)
     if query.from_user.id != child_admin_id(context):
         with flask_app.app_context():
             runtime_settings = child_settings(record_id)
