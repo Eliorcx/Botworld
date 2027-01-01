@@ -2338,6 +2338,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             premium_owner = bool(owner_user and owner_user.is_premium)
             admins_now = BotAdmin.query.filter_by(bot_id=record_id).order_by(BotAdmin.created_at.asc()).all()
         if action == "open":
+            if context.user_data.get("child_state") == "admin_add_id":
+                context.user_data.pop("child_state", None)
             await q.message.reply_text("👥 ADMIN MANAGEMENT\\n\\nManage people who can access this bot's Admin Panel.",
                 reply_markup=child_admin_management_keyboard(premium_owner)); return
         if action == "add":
