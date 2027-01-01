@@ -715,6 +715,21 @@ def botworld_support_answer(message):
     if any(term in q for term in escalation_phrases):
         return None
 
+    # BOT WORLD identity questions deserve a direct, factual answer.
+    identity_questions = (
+        "who created you", "who made you", "who built you", "who developed you",
+        "who is your creator", "who is your developer", "who is your owner",
+        "who owns you", "who is behind you", "who founded botworld",
+        "who founded bot world", "who created botworld", "who created bot world",
+        "who made botworld", "who made bot world", "who is the founder",
+        "who is the creator", "who is the developer"
+    )
+    if any(phrase in q for phrase in identity_questions):
+        return (
+            "👑 BOT WORLD was created and developed by Elior.\\n\\n"
+            "For official BOT WORLD support, contact @Elior_plus."
+        )
+
     # Basic identity and purpose questions must always be answered.
     if any(x in q for x in (
         "what is this bot for", "what is this bot", "what does this bot do",
