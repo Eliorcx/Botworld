@@ -218,9 +218,10 @@ class GiftCodeRedemption(db.Model):
     gift_code_id = db.Column(db.Integer, db.ForeignKey("gift_code.id"), nullable=False, index=True)
     bot_user_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, index=True)
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    telegram_id = db.Column(db.BigInteger, nullable=False, index=True)
     redeemed_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     __table_args__ = (
-        db.UniqueConstraint("gift_code_id", "bot_user_id", name="uq_gift_code_bot_user"),
+        db.UniqueConstraint("gift_code_id", "telegram_id", name="uq_gift_code_telegram_user"),
     )
 
 
