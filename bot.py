@@ -813,7 +813,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"💎 Active Premium Users: {total_premium}\n\n👤 Created by Elior", reply_markup=main_kb())
             elif text == "💬 Support":
                 context.user_data["state"] = "support_chat"
-                await update.effective_message.reply_text("💬 Send your message to BOT WORLD support.", reply_markup=main_kb())
+                await update.effective_message.reply_text("📝 Please enter your support message.", reply_markup=main_kb())
             elif text == "📢 Promotion":
                 await update.effective_message.reply_text("Coming Soon", reply_markup=main_kb())
         return
@@ -829,28 +829,53 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
-                # Keep a support record, but deliver this request directly to the
-                # central BOT WORLD owner, just like support in a created bot.
                 support_user = user
-                db.session.add(SupportMessage(user_id=user.id, message=text))
+                support_record = SupportMessage(user_id=user.id, message=text)
+                db.session.add(support_record)
                 db.session.commit()
-            await send_support_to_owner(
-                context,
-                support_user,
-                text,
-                label="NEW BOT WORLD SUPPORT MESSAGE"
-            )
-            clear_flow(context)
-            await update.effective_message.reply_text(
-                "✅ Message sent successfully. The BOT WORLD owner will reply here.",
-                reply_markup=main_kb()
-            )
-        except Exception:
+                support_record_id = support_record.id
+                support_user_id = user.id
+            try:
+                await send_support_to_owner(
+                    context,
+                    support_user,
+                    text,
+                    label="NEW BOT WORLD SUPPORT MESSAGE"
+                )
+                clear_flow(context)
+                await update.effective_message.reply_text(
+                    "✅ Your support message has been sent to the BOT WORLD admin.",
+                    reply_markup=main_kb()
+                )
+            except Exception as delivery_error:
+                # Telegram cannot always deliver a private message (for example,
+                # if the owner has never opened this bot). Keep the request in
+                # the persistent admin inbox instead of losing it or telling
+                # the user to repeat the same message.
+                with flask_app.app_context():
+                    queued = InboxMessage(
+                        user_id=support_user_id,
+                        category="support",
+                        message=text,
+                        status="open"
+                    )
+                    db.session.add(queued)
+                    db.session.commit()
+                log.exception(
+                    "Direct support delivery failed for user %s; queued for admin inbox: %s",
+                    uid, delivery_error
+                )
+                clear_flow(context)
+                await update.effective_message.reply_text(
+                    "✅ Your support message has been received and saved for the BOT WORLD admin. You do not need to send it again.",
+                    reply_markup=main_kb()
+                )
+        except Exception as exc:
             with flask_app.app_context():
                 db.session.rollback()
-            log.exception("Could not deliver support message from user %s", uid)
+            log.exception("Could not save support message from user %s: %s", uid, exc)
             await update.effective_message.reply_text(
-                "❌ Your message could not be delivered. Please try again.",
+                "❌ Your support message could not be saved. Please try again.",
                 reply_markup=main_kb()
             )
         return
