@@ -25,7 +25,6 @@ OWNER_ID = os.getenv("OWNER_TELEGRAM_ID", "").strip()
 CHANNELS = [
     ("Developer Updates", "@Elior_updates", "https://t.me/Elior_updates"),
     ("BOT WORLD Official Channel", "@botworld_official", "https://t.me/botworld_official"),
-    ("Vertex Sponsor", "@Vertex_official_ch", "https://t.me/Vertex_official_ch"),
 ]
 MAIN_MENU = [
     ["👤 My Account", "🤖 Create Bot"],
