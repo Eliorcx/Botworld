@@ -1178,6 +1178,38 @@ def child_user_keyboard():
     ], resize_keyboard=True, is_persistent=True)
 
 
+def child_inline_menu_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("👥 Invite", callback_data="user:menu:invite"),
+         InlineKeyboardButton("📋 Tasks", callback_data="user:menu:tasks")],
+        [InlineKeyboardButton("🎁 Bonus", callback_data="user:menu:bonus"),
+         InlineKeyboardButton("🎟 Gift Code", callback_data="user:menu:gift")],
+        [InlineKeyboardButton("💸 Withdraw", callback_data="user:menu:withdraw"),
+         InlineKeyboardButton("💬 Support", callback_data="user:menu:support")],
+        [InlineKeyboardButton("📊 Statistics", callback_data="user:menu:statistics"),
+         InlineKeyboardButton("🔄 Refresh", callback_data="user:menu:refresh")]
+    ])
+
+
+def child_account_summary(record_id, uid, telegram_user):
+    with flask_app.app_context():
+        user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+        balance = child_money(user.balance if user else 0)
+        invite_count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
+        withdrawn_total = db.session.query(
+            db.func.coalesce(db.func.sum(BotWithdrawal.amount), 0)
+        ).filter_by(bot_id=record_id, bot_user_id=user.id).scalar() if user else 0
+    return (
+        f"👤 MY ACCOUNT\\n\\n"
+        f"Name: {telegram_user.full_name}\\n"
+        f"Username: @{telegram_user.username or 'Not set'}\\n"
+        f"Telegram ID: {uid}\\n\\n"
+        f"💰 Balance: {balance}\\n"
+        f"👥 Total Invites: {invite_count}\\n"
+        f"💸 Total Withdrawn: {child_money(withdrawn_total)}"
+    )
+
+
 def child_money(value):
     try:
         return f"{float(value or 0):,.2f}"
@@ -1280,8 +1312,18 @@ def child_admin_id(context):
     return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
 
 
-async def child_menu(message, name, first_visit=False, welcome_bonus_notice=""):
+async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", record_id=None, telegram_user=None):
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
+    if record_id is not None and telegram_user is not None:
+        with flask_app.app_context():
+            menu_style = child_settings(record_id).get("menu_style", "keypad")
+        if menu_style == "inline":
+            account = child_account_summary(record_id, telegram_user.id, telegram_user)
+            await message.reply_text(
+                f"👋 Welcome to {name}!\\n\\n{suffix}{welcome_bonus_notice}\\n\\n{account}",
+                reply_markup=child_inline_menu_keyboard()
+            )
+            return
     await message.reply_text(f"👋 Welcome to {name}!\\n\\n{suffix}{welcome_bonus_notice}", reply_markup=child_user_keyboard())
 
 
@@ -1625,7 +1667,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
             "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
             "This one-time notice will not appear again."
         )
-    await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice)
+    await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice, record_id=record_id, telegram_user=telegram_user)
 
 
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1756,7 +1798,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
              InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
+            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
         ])
     )
 
@@ -1814,6 +1856,68 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
                 ])
         )
+        return
+
+    if data == "user:admin_font":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can change the menu style.", show_alert=True)
+            return
+        with flask_app.app_context():
+            style = child_settings(record_id).get("menu_style", "keypad")
+        await q.message.reply_text(
+            "🔤 FONT / MENU STYLE\\n\\nKindly choose your font.\\nWhich style would you like your main menu to look like?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(("✅ " if style == "inline" else "") + "Inline", callback_data="user:admin_font:inline"),
+                 InlineKeyboardButton(("✅ " if style == "keypad" else "") + "Keypad", callback_data="user:admin_font:keypad")],
+                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+            ])
+        )
+        return
+
+    if data in ("user:admin_font:inline", "user:admin_font:keypad"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can change the menu style.", show_alert=True)
+            return
+        style = data.rsplit(":", 1)[1]
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            settings["menu_style"] = style
+            config.settings = settings
+            db.session.commit()
+        await q.message.reply_text(
+            f"✅ Main menu style set to {style.title()}.\\n\\n"
+            + ("Account details will appear inside the welcome message, and Refresh is available in the inline menu." if style == "inline" else "Account will appear as a separate keypad button."),
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🔤 Font Settings", callback_data="user:admin_font"),
+                 InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+            ])
+        )
+        return
+
+    if data.startswith("user:menu:"):
+        action = data.rsplit(":", 1)[1]
+        if action == "refresh":
+            account = child_account_summary(record_id, uid, q.from_user)
+            name = context.application.bot_data.get("botworld_name", "this bot")
+            await q.edit_message_text(
+                f"👋 Welcome to {name}!\\n\\n{account}",
+                reply_markup=child_inline_menu_keyboard()
+            )
+            return
+        action_text = {
+            "invite": "👥 Invite", "tasks": "📋 Tasks", "bonus": "🎁 Bonus",
+            "gift": "🎟 Gift Code", "withdraw": "💸 Withdraw",
+            "support": "💬 Support", "statistics": "📊 Statistics"
+        }.get(action)
+        if not action_text:
+            return
+        synthetic_message = SimpleNamespace(text=action_text, caption=None, reply_text=q.message.reply_text)
+        synthetic_update = SimpleNamespace(effective_user=q.from_user, effective_message=synthetic_message)
+        await child_user_text(synthetic_update, context)
         return
 
     if data == "user:admin_earnings":
