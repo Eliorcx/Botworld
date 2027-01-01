@@ -2263,8 +2263,8 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
     if not await verify_created_bot_member(relay_details):
         await child_join_prompt(update.effective_message, context.application.bot_data.get("botworld_name", "this bot"))
         return
-    if telegram_user.id != child_admin_id(context):
-        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
+    if not child_admin_allowed(context, telegram_user.id, "__any__"):
+        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner and admins.")
         return
     with flask_app.app_context():
         record = db.session.get(CreatedBot, record_id)
@@ -2278,19 +2278,10 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         lifecycle = premium_lifecycle_for_bot(record_id)
         owner = User.query.filter_by(telegram_id=telegram_user.id).first()
         can_restore = bool(owner and owner.is_premium and lifecycle.get("expired") and lifecycle.get("created_with_premium"))
-    admin_rows = [
-        [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-         InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-        [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-        [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
-        [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
-    ]
-    if can_restore:
-        admin_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
     await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
-        reply_markup=InlineKeyboardMarkup(admin_rows)
+        reply_markup=child_admin_panel_keyboard(context, telegram_user.id)
     )
 
 
@@ -2333,6 +2324,161 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     uid = q.from_user.id
     data = q.data or ""
 
+    if data.startswith("user:admin_manage:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can manage admins.", show_alert=True)
+            return
+        action_parts = data.split(":")
+        action = action_parts[2] if len(action_parts) > 2 else "open"
+        with flask_app.app_context():
+            owner_user = User.query.filter_by(telegram_id=uid).first()
+            premium_owner = bool(owner_user and owner_user.is_premium)
+            admins_now = BotAdmin.query.filter_by(bot_id=record_id).order_by(BotAdmin.created_at.asc()).all()
+        if action == "open":
+            await q.message.reply_text("👥 ADMIN MANAGEMENT\\n\\nManage people who can access this bot's Admin Panel.",
+                reply_markup=child_admin_management_keyboard(premium_owner)); return
+        if action == "add":
+            context.user_data["child_state"] = "admin_add_id"
+            await q.message.reply_text("➕ ADD ADMIN\\n\\nEnter the Telegram user ID. The user must have started this bot first.")
+            return
+        if action == "remove":
+            rows = []
+            for admin in admins_now:
+                with flask_app.app_context():
+                    user_row = BotUser.query.filter_by(bot_id=record_id, telegram_id=admin.telegram_id).first()
+                    display_name = (user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
+                rows.append([InlineKeyboardButton("👤 "+display_name, callback_data="user:admin_manage:noop"),
+                             InlineKeyboardButton("➖ Remove", callback_data=f"user:admin_manage:remove:{admin.telegram_id}")])
+            rows.append([InlineKeyboardButton("⬅️ Admin Management", callback_data="user:admin_manage:open")])
+            await q.message.reply_text("➖ REMOVE ADMIN\\n\\nChoose an admin by name:", reply_markup=InlineKeyboardMarkup(rows or [[InlineKeyboardButton("No admins added",callback_data="user:admin_manage:noop")],[InlineKeyboardButton("⬅️ Back",callback_data="user:admin_manage:open")]]))
+            return
+        if action == "noop": return
+        if action == "remove" and len(action_parts) == 4 and action_parts[3].isdigit():
+            target_id = int(action_parts[3])
+            with flask_app.app_context():
+                target = BotAdmin.query.filter_by(bot_id=record_id, telegram_id=target_id).first()
+                if target:
+                    db.session.delete(target); db.session.commit()
+            await q.message.reply_text("✅ Admin removed." if target else "That admin was not found.")
+            await q.message.reply_text("👥 ADMIN MANAGEMENT", reply_markup=child_admin_management_keyboard(premium_owner))
+            return
+        if action == "current":
+            sections=[]
+            for admin in admins_now:
+                with flask_app.app_context():
+                    user_row=BotUser.query.filter_by(bot_id=record_id,telegram_id=admin.telegram_id).first()
+                name=(user_row.first_name if user_row else None) or ((("@"+user_row.username) if user_row and user_row.username else "User"))
+                added=admin.created_at
+                if added and added.tzinfo: added=added.astimezone(timezone(timedelta(hours=1)))
+                sections.append(f"👤 {name}\\n🆔 User ID: {admin.telegram_id}\\n🕒 Added: {added.strftime('%d %B %Y, %I:%M %p') if added else 'Not available'}")
+            await q.message.reply_text("👥 CURRENT ADMINS\\n\\n"+("\\n\\n────────────\\n\\n".join(sections) if sections else "No admins have been added."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")]]))
+            return
+        if action == "history":
+            rows=[]
+            for admin in admins_now:
+                with flask_app.app_context():
+                    user_row=BotUser.query.filter_by(bot_id=record_id,telegram_id=admin.telegram_id).first()
+                    has_logs=AdminActionLog.query.filter_by(bot_id=record_id,admin_telegram_id=admin.telegram_id).count()>0
+                if not has_logs: continue
+                name=(user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
+                rows.append([InlineKeyboardButton("👤 "+name,callback_data=f"user:admin_manage:history_user:{admin.telegram_id}")])
+            rows.append([InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")])
+            await q.message.reply_text("📜 ADMIN HISTORY\\n\\nChoose an admin to view their Admin Panel activity.",reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if action == "history_user" and len(action_parts)==4 and action_parts[3].isdigit():
+            target_id=int(action_parts[3])
+            with flask_app.app_context():
+                user_row=BotUser.query.filter_by(bot_id=record_id,telegram_id=target_id).first()
+                logs=AdminActionLog.query.filter_by(bot_id=record_id,admin_telegram_id=target_id).order_by(AdminActionLog.created_at.desc()).limit(50).all()
+            name=(user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
+            lines=[]
+            for item in logs:
+                stamp=item.created_at
+                if stamp and stamp.tzinfo: stamp=stamp.astimezone(timezone(timedelta(hours=1)))
+                lines.append(f"• {item.action}\\n  {stamp.strftime('%d %b %Y, %I:%M %p') if stamp else 'Time unavailable'}")
+            await q.message.reply_text(f"📜 ADMIN ACTIVITY\\n\\n👤 {name}\\n🆔 {target_id}\\n\\n"+("\\n\\n".join(lines) if lines else "No activity recorded."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin History",callback_data="user:admin_manage:history")]]))
+            return
+        if action == "permissions":
+            if not premium_owner:
+                await q.answer("Set Admin Permission is available to Premium users only.",show_alert=True); return
+            if not admins_now:
+                await q.message.reply_text("Add at least one admin before setting permissions."); return
+            await q.message.reply_text("🔐 SET ADMIN PERMISSION\\n\\nWho should these permissions apply to?",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("👥 All Admins",callback_data="user:admin_manage:scope:all")],
+                    [InlineKeyboardButton("👤 Particular Admins",callback_data="user:admin_manage:scope:particular")],
+                    [InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")]]))
+            return
+        if action == "scope" and len(action_parts)==4:
+            if not premium_owner: return
+            if action_parts[3]=="all":
+                context.user_data["admin_permission_targets"]=[int(a.telegram_id) for a in admins_now]
+                context.user_data["admin_permission_page"]="panel"
+                await q.message.reply_text("ADMIN PANEL PERMISSIONS\\n\\nTap each item to switch between Allow and Deny.",
+                    reply_markup=child_admin_permission_keyboard(context,"panel")); return
+            if action_parts[3]=="particular":
+                context.user_data["admin_permission_targets"]=[]
+                rows=[]
+                for admin in admins_now:
+                    with flask_app.app_context():
+                        user_row=BotUser.query.filter_by(bot_id=record_id,telegram_id=admin.telegram_id).first()
+                    name=(user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
+                    rows.append([InlineKeyboardButton("☑️ "+name if int(admin.telegram_id) in context.user_data["admin_permission_targets"] else "Choose · "+name,
+                                                      callback_data=f"user:admin_manage:pick:{admin.telegram_id}")])
+                rows.append([InlineKeyboardButton("✅ Done",callback_data="user:admin_manage:pick_done")])
+                rows.append([InlineKeyboardButton("⬅️ Back",callback_data="user:admin_manage:permissions")])
+                await q.message.reply_text("Choose one or more admins. You can select as many as needed.",reply_markup=InlineKeyboardMarkup(rows)); return
+        if action == "pick" and len(action_parts)==4 and action_parts[3].isdigit():
+            selected=list(context.user_data.get("admin_permission_targets",[])); target_id=int(action_parts[3])
+            if target_id in selected: selected.remove(target_id)
+            else: selected.append(target_id)
+            context.user_data["admin_permission_targets"]=selected
+            with flask_app.app_context(): admins_now=BotAdmin.query.filter_by(bot_id=record_id).order_by(BotAdmin.created_at.asc()).all()
+            rows=[]
+            for admin in admins_now:
+                with flask_app.app_context(): user_row=BotUser.query.filter_by(bot_id=record_id,telegram_id=admin.telegram_id).first()
+                name=(user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
+                rows.append([InlineKeyboardButton(("✅ " if int(admin.telegram_id) in selected else "Choose · ")+name,callback_data=f"user:admin_manage:pick:{admin.telegram_id}")])
+            rows += [[InlineKeyboardButton("✅ Done",callback_data="user:admin_manage:pick_done")],[InlineKeyboardButton("⬅️ Back",callback_data="user:admin_manage:permissions")]]
+            await q.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(rows)); return
+        if action == "pick_done":
+            if not context.user_data.get("admin_permission_targets"):
+                await q.answer("Choose at least one admin.",show_alert=True); return
+            context.user_data["admin_permission_page"]="panel"
+            await q.message.reply_text("ADMIN PANEL PERMISSIONS\\n\\nTap each item to switch between Allow and Deny.",
+                reply_markup=child_admin_permission_keyboard(context,"panel")); return
+        if action == "perm_toggle" and len(action_parts)==5:
+            page,key=action_parts[3],action_parts[4]
+            valid={k for k,_ in ADMIN_PERMISSION_LABELS}
+            if key not in valid: return
+            selected=list(context.user_data.get("admin_permission_targets",[]))
+            with flask_app.app_context():
+                admins=BotAdmin.query.filter(BotAdmin.bot_id==record_id,BotAdmin.telegram_id.in_(selected)).all()
+                all_allowed=bool(admins) and all(bool((a.permissions or {}).get(key)) for a in admins)
+                for admin in admins:
+                    values=dict(admin.permissions or {}); values[key]=not all_allowed; admin.permissions=values
+                db.session.commit()
+            await q.message.edit_reply_markup(reply_markup=child_admin_permission_keyboard(context,page)); return
+        if action == "perm_next":
+            context.user_data["admin_permission_page"]="channels"
+            await q.message.reply_text("CHANNEL SETTINGS PERMISSIONS\\n\\nSet access to each channel-management feature.",
+                reply_markup=child_admin_permission_keyboard(context,"channels")); return
+        if action == "perm_back":
+            await q.message.reply_text("ADMIN PANEL PERMISSIONS",reply_markup=child_admin_permission_keyboard(context,"panel")); return
+        if action == "perm_save":
+            context.user_data.pop("admin_permission_targets",None); context.user_data.pop("admin_permission_page",None)
+            await q.message.reply_text("✅ Admin permissions saved.",reply_markup=child_admin_management_keyboard(premium_owner)); return
+        await q.answer("That admin-management action is unavailable.",show_alert=True)
+        return
+
+    if uid != child_admin_id(context):
+        permission_key = child_admin_permission_for_callback(data)
+        if permission_key and not child_admin_allowed(context, uid, permission_key):
+            await q.answer("You do not have permission to use this Admin Panel feature.", show_alert=True)
+            return
+        if permission_key:
+            await child_admin_log(context, uid, data.replace("user:", "").replace(":", " ").replace("_", " ").title())
+
     if data.startswith("user:premium_return:"):
         if uid != child_admin_id(context):
             await q.answer("Only this bot's owner can return its data.", show_alert=True)
@@ -2349,13 +2495,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if ok:
                 await q.message.reply_text(
                     "👑 Welcome back to the Admin Panel. Your previous Premium configuration is restored.",
-                    reply_markup=InlineKeyboardMarkup([
-                        [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-                         InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                        [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-                        [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
-                        [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")]
-                    ])
+                    reply_markup=child_admin_panel_keyboard(context, uid)
                 )
             return
 
@@ -2369,31 +2509,20 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_home":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         with flask_app.app_context():
             lifecycle_home = premium_lifecycle_for_bot(record_id)
             owner_home = User.query.filter_by(telegram_id=uid).first()
             can_return_home = bool(owner_home and owner_home.is_premium and lifecycle_home.get("expired") and lifecycle_home.get("created_with_premium"))
-        admin_home_rows = [
-            [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-             InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
-             InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-            [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"),
-             InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")],
-            [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
-        ]
-        if can_return_home:
-            admin_home_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
         await q.message.reply_text(
             f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
-            reply_markup=InlineKeyboardMarkup(admin_home_rows)
+            reply_markup=child_admin_panel_keyboard(context, uid)
         )
         return
 
     if data == "user:admin_font":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only the bot owner can change the menu style.", show_alert=True)
             return
         with flask_app.app_context():
@@ -2409,7 +2538,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data in ("user:admin_font:inline", "user:admin_font:keypad"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only the bot owner can change the menu style.", show_alert=True)
             return
         style = data.rsplit(":", 1)[1]
@@ -2486,7 +2615,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_earnings":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.message.reply_text("⛔ Only the bot owner can manage earning settings.")
             return
         context.user_data.pop("child_state", None)
@@ -2494,7 +2623,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:earning:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only the bot owner can manage earning settings.", show_alert=True)
             return
         parts = data.split(":")
@@ -2543,7 +2672,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_withdrawal":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage withdrawal settings.", show_alert=True)
             return
         context.user_data.pop("child_state", None)
@@ -2551,7 +2680,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:wd:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage withdrawal settings.", show_alert=True)
             return
         parts=data.split(":")
@@ -2728,7 +2857,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_balance":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage balances.", show_alert=True)
             return
         context.user_data.pop("child_state", None)
@@ -2736,7 +2865,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:balance:") and len(data.split(":")) == 3:
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage balances.", show_alert=True)
             return
         parts = data.split(":")
@@ -2772,7 +2901,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:balance:clear:step1":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         await q.message.reply_text(
             "⚠️ FIRST CONFIRMATION\n\nEvery user's balance will be set to zero, and all withdrawal records for this bot will be deleted. This cannot be undone. Continue?",
@@ -2784,7 +2913,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:balance:clear:step2":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         from decimal import Decimal
         with flask_app.app_context():
@@ -2803,7 +2932,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_tasks":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage tasks.", show_alert=True)
             return
         context.user_data.pop("child_state", None)
@@ -2811,7 +2940,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:taskadmin:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only this bot's owner can manage tasks.", show_alert=True)
             return
         parts = data.split(":")
@@ -2902,7 +3031,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
     if data.startswith("user:taskreview:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.answer("Only the bot owner can approve tasks.", show_alert=True)
             return
         parts = data.split(":")
@@ -3024,7 +3153,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:admin_channels":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.message.reply_text("⛔ Only the bot owner can manage channel settings.")
             return
         context.user_data.pop("child_state", None)
@@ -3032,7 +3161,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data == "user:channel_security":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         with flask_app.app_context():
             owner = User.query.filter_by(telegram_id=uid).first()
@@ -3056,7 +3185,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data in ("user:channel_security:on", "user:channel_security:off"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         with flask_app.app_context():
             owner = User.query.filter_by(telegram_id=uid).first()
@@ -3099,7 +3228,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:channel_add:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         kind = data.rsplit(":", 1)[1]
         prompts = {
@@ -3117,7 +3246,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:channel_list:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         kind = data.rsplit(":", 1)[1]
         with flask_app.app_context():
@@ -3135,7 +3264,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:channel_remove:"):
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             return
         parts = data.split(":")
         if len(parts) == 4 and parts[2] in ("force", "normal", "whatsapp") and parts[3].isdigit():
@@ -3177,7 +3306,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await show_child_channel_settings(q.message, context)
             return
     if data == "user:admin_broadcast":
-        if uid != child_admin_id(context):
+        if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.message.reply_text("⛔ Only the bot owner can use the admin panel.")
             return
         context.user_data["child_state"] = "admin_broadcast_message"
@@ -3509,8 +3638,33 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    if state == "admin_broadcast_message":
+    if state == "admin_add_id":
         if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        if not re.fullmatch(r"\\d{3,20}", text):
+            await update.effective_message.reply_text("Enter a valid Telegram user ID using digits only.")
+            return
+        target_id=int(text)
+        with flask_app.app_context():
+            target_user=BotUser.query.filter_by(bot_id=record_id,telegram_id=target_id).first()
+            existing=BotAdmin.query.filter_by(bot_id=record_id,telegram_id=target_id).first()
+            if target_id==owner_id:
+                result="The bot owner already has full access."
+            elif not target_user:
+                result="That user has not started this bot yet. Ask them to open the bot first."
+            elif existing:
+                result="That user is already an admin."
+            else:
+                db.session.add(BotAdmin(bot_id=record_id,telegram_id=target_id,permissions={}))
+                db.session.commit()
+                result="Admin added successfully. Their permissions are currently denied until you allow specific controls."
+        context.user_data.pop("child_state",None)
+        await update.effective_message.reply_text(result,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")]]))
+        return
+
+    if state == "admin_broadcast_message":
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         context.user_data.pop("child_state", None)
@@ -3550,7 +3704,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state in ("balance_add_user", "balance_deduct_user", "balance_check_user"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         if not re.fullmatch(r"\d{3,20}", text):
@@ -3594,7 +3748,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state in ("balance_add_amount", "balance_deduct_amount"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             context.user_data.pop("balance_target_user_id", None)
             return
@@ -3634,7 +3788,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state and state.startswith("earning_set:"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         key = state.split(":", 1)[1]
@@ -3668,7 +3822,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "earning_gift_code":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         code = text.strip().upper()
@@ -3686,7 +3840,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "earning_gift_max_uses":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         try:
@@ -3701,7 +3855,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "earning_gift_amount":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         try:
@@ -3727,7 +3881,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state and state.startswith("task_add_"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             context.user_data.pop("pending_task", None)
             return
@@ -3796,7 +3950,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     if state == "task_withdrawal_count":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         try:
@@ -3826,7 +3980,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state in ("channel_add_force_title", "channel_add_normal_title"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         if len(text) > 120:
@@ -3838,7 +3992,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state in ("channel_add_force_link", "channel_add_normal_link", "channel_add_payment_link"):
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         try:
@@ -3877,7 +4031,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "channel_add_whatsapp_link":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         link = text.strip()
@@ -3901,7 +4055,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "channel_add_whatsapp_count":
-        if uid != owner_id:
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
         try:
