@@ -289,6 +289,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await begin_action(update, context, text)
         return
 
+    if text in sum(MAIN_MENU, []):
+        clear_flow(context)
     state = context.user_data.get("state")
     if not state:
         if text in sum(MAIN_MENU, []):
