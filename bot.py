@@ -774,8 +774,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     failed_record.active = False
                     db.session.commit()
             await update.effective_message.reply_text(
-                "❌ Your BotFather token is valid, but BOT WORLD could not start the bot's live connection.\\n\\n"
-                f"Reason: {str(exc)[:180]}\\n\\n"
+                "❌ Your BotFather token is valid, but BOT WORLD could not start the bot's live connection.\n\n"
+                f"Reason: {str(exc)[:180]}\n\n"
                 "Your bot has been saved as stopped. Please check the hosting logs or try connecting again.",
                 reply_markup=main_kb()
             )
@@ -1098,16 +1098,16 @@ MANAGED_BOTS_LOCK = asyncio.Lock()
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     name = context.application.bot_data.get("botworld_name", "this bot")
     await update.effective_message.reply_text(
-        f"👋 Welcome to {name}!\\n\\n"
+        f"👋 Welcome to {name}!\n\n"
         "This bot is online and powered by BOT WORLD."
     )
 
 
 async def managed_bot_help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "🤖 BOT HELP\\n\\n"
-        "/start — Open the welcome message\\n"
-        "/help — Show available commands\\n"
+        "🤖 BOT HELP\n\n"
+        "/start — Open the welcome message\n"
+        "/help — Show available commands\n"
         "/admin — Open the owner panel"
     )
 
@@ -1129,10 +1129,10 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         return
 
     await update.effective_message.reply_text(
-        f"👑 {bot_name.upper()} — ADMIN PANEL\\n\\n"
-        f"🤖 Bot: @{bot_username}\\n"
-        "🟢 Connection: Online\\n\\n"
-        "Your bot is connected and responding to Telegram commands.\\n"
+        f"👑 {bot_name.upper()} — ADMIN PANEL\n\n"
+        f"🤖 Bot: @{bot_username}\n"
+        "🟢 Connection: Online\n\n"
+        "Your bot is connected and responding to Telegram commands.\n"
         "Use /start to view its welcome message or /help to view commands."
     )
 
