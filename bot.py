@@ -237,7 +237,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if await membership_ok(context.bot, uid):
             await q.edit_message_text("Membership verified. Send /start to open BOT WORLD.")
         else:
-            await q.answer("Kindly join all channels first.", show_alert=True)
+            await q.message.reply_text("Kindly join all channels first.")
         return
     if data.startswith("broadcast:") and is_owner(uid):
         audience = data.split(":", 1)[1]
@@ -264,7 +264,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             user = User.query.filter_by(telegram_id=uid).first()
             if not user or not user.banned:
-                await q.answer("This appeal option is not available.", show_alert=True)
+                await q.message.reply_text("This appeal option is not available.")
                 return
             open_appeal = Appeal.query.filter_by(user_id=user.id, status="open").first()
             if open_appeal:
@@ -608,9 +608,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if state == "admin_reply" and is_owner(uid):
         target_id = context.user_data.get("support_target_id")
-        clear_flow(context)
         try:
+            if not target_id:
+                raise RuntimeError("The reply recipient is missing. Tap Reply again.")
             await context.bot.send_message(chat_id=target_id, text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}")
+            clear_flow(context)
             await update.effective_message.reply_text("✅ Reply sent successfully.", reply_markup=admin_kb())
         except Exception as exc:
             await update.effective_message.reply_text(f"Reply could not be delivered: {str(exc)[:140]}", reply_markup=admin_kb())
