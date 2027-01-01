@@ -847,20 +847,59 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             try:
                 info = await asyncio.to_thread(telegram_request, "getMe", text)
-                if CreatedBot.query.filter_by(bot_id=int(info["id"])).first():
-                    raise ValueError("This bot is already registered.")
-                item = CreatedBot(bot_id=int(info["id"]), name=info.get("first_name", "Bot"),
-                                  username=info["username"], encrypted_token=encrypt_token(text),
-                                  owner_id=user.id, active=True)
-                db.session.add(item)
-                db.session.flush()
-                db.session.add(BotConfiguration(bot_id=item.id, settings={
-                    "_bw_lifecycle": {
-                        "created_with_premium": bool(user.is_premium),
-                        "expired": False,
-                        "backup": None
-                    }
-                }))
+                telegram_bot_id = int(info["id"])
+                existing = CreatedBot.query.filter_by(bot_id=telegram_bot_id).first()
+
+                if existing:
+                    # Reconnecting a previously deleted/stopped bot must reuse
+                    # its original database record so its settings and users
+                    # remain attached. Never allow another BOT WORLD account
+                    # to take ownership of a bot.
+                    if existing.owner_id != user.id:
+                        raise ValueError("This bot is already connected to another BOT WORLD account.")
+
+                    was_deleted = bool(existing.deleted)
+                    existing.name = info.get("first_name", "Bot")
+                    existing.username = info.get("username") or existing.username
+                    existing.encrypted_token = encrypt_token(text)
+                    existing.deleted = False
+                    existing.active = True
+                    item = existing
+
+                    configuration = BotConfiguration.query.filter_by(bot_id=item.id).first()
+                    if not configuration:
+                        db.session.add(BotConfiguration(bot_id=item.id, settings={
+                            "_bw_lifecycle": {
+                                "created_with_premium": bool(user.is_premium),
+                                "expired": False,
+                                "backup": None
+                            }
+                        }))
+                    connection_message = (
+                        "Your previously deleted bot has been reconnected."
+                        if was_deleted else "Your bot connection has been restored."
+                    )
+                else:
+                    item = CreatedBot(
+                        bot_id=telegram_bot_id,
+                        name=info.get("first_name", "Bot"),
+                        username=info["username"],
+                        encrypted_token=encrypt_token(text),
+                        owner_id=user.id,
+                        active=True,
+                        deleted=False
+                    )
+                    db.session.add(item)
+                    db.session.flush()
+                    db.session.add(BotConfiguration(bot_id=item.id, settings={
+                        "_bw_lifecycle": {
+                            "created_with_premium": bool(user.is_premium),
+                            "expired": False,
+                            "backup": None
+                        }
+                    }))
+                    connection_message = "Bot connected successfully."
+
                 db.session.commit()
                 # Capture values before the Flask app context closes; item is
                 # detached after teardown and must not be read below.
@@ -894,7 +933,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         created_at_text = created_at.astimezone(timezone(timedelta(hours=1))).strftime("%d %B %Y, %I:%M:%S %p WAT")
         bot_link = f"https://t.me/{connected_bot_username}"
         success_message = (
-            "🎉 Bot connected successfully!\n\n"
+            f"🎉 {connection_message}\n\n"
             f"🔗 Bot link: {bot_link}\n\n"
             f"🤖 Bot name: {connected_bot_name}\n\n"
             f"🕒 Creation time: {created_at_text}\n\n"
