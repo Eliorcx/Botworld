@@ -1228,8 +1228,10 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         "created_bot_username": context.application.bot.username,
     }
     if not await verify_created_bot_member(relay_details):
+        context.user_data["pending_referrer_id"] = referrer_id
         await child_join_prompt(update.effective_message, name)
         return
+    context.user_data.pop("pending_referrer_id", None)
     await open_created_bot_menu(update.effective_message, context, telegram_user, referrer_id)
 
 
@@ -1269,10 +1271,23 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.effective_user or update.effective_user.id != child_admin_id(context):
-        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
+    if not update.effective_user:
         return
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    telegram_user = update.effective_user
+    relay_details = {
+        "id": telegram_user.id,
+        "username": telegram_user.username,
+        "first_name": telegram_user.first_name,
+        "created_bot_id": record_id,
+        "created_bot_username": context.application.bot.username,
+    }
+    if not await verify_created_bot_member(relay_details):
+        await child_join_prompt(update.effective_message, context.application.bot_data.get("botworld_name", "this bot"))
+        return
+    if telegram_user.id != child_admin_id(context):
+        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
+        return
     with flask_app.app_context():
         record = db.session.get(CreatedBot, record_id)
         active = bool(record and record.active and not record.deleted)
