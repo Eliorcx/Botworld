@@ -1458,8 +1458,8 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
         created_by=watermark,
         transaction_id=f"WD-{withdrawal.id}", reason=reason)
     if not watermark:
-        rendered = re.sub(r"(?im)^.*created by:\\s*.*(?:\\n|$)", "", rendered)
-        rendered = re.sub(r"\\n{3,}", "\\n\\n", rendered).strip()
+        rendered = re.sub(r"(?im)^.*created by:\s*.*(?:\n|$)", "", rendered)
+        rendered = re.sub(r"\n{3,}", "\n\n", rendered).strip()
     return rendered
 
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided"):
@@ -3970,6 +3970,18 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != owner_id:
             context.user_data.pop("child_state", None); return
         _, kind, key = state.split(":", 2)
+        if text == "⬅️ Back":
+            with flask_app.app_context(): settings = child_settings(record_id)
+            style = settings.get("menu_style", "keypad")
+            if style == "keypad":
+                context.user_data["child_state"] = f"config_item_action:{kind}:{key}"
+                await update.effective_message.reply_text(
+                    f"⚙️ {child_config_item_label(settings, key, kind)}\n\nWhat would you like to do?",
+                    reply_markup=child_config_item_action_keyboard(settings, kind, key, "keypad"))
+            else:
+                context.user_data["child_state"] = None
+                await update.effective_message.reply_text("Use the inline Back button to return to the menu item.")
+            return
         if kind not in ("keypad", "inline") or key not in CHILD_MENU_ITEMS or not text or len(text) > 48:
             await update.effective_message.reply_text("Enter a menu name between 1 and 48 characters."); return
         with flask_app.app_context():
@@ -4120,8 +4132,11 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
             settings = dict(config.settings or {}); settings["payment_watermark_username"] = username
             settings["payment_watermark_removed"] = False; config.settings = settings; db.session.commit()
-        context.user_data.pop("child_state", None)
-        await update.effective_message.reply_text(f"✅ Payment watermark set to {username}.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Payment Watermark", callback_data="user:config:watermark")]]))
+        with flask_app.app_context(): style = child_settings(record_id).get("menu_style", "keypad")
+        context.user_data["child_state"] = "config_watermark_menu" if style == "keypad" else None
+        back_markup = (InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Payment Watermark", callback_data="user:config:watermark")]])
+                       if style == "inline" else child_config_watermark_keyboard("keypad"))
+        await update.effective_message.reply_text(f"✅ Payment watermark set to {username}.", reply_markup=back_markup)
         return
 
     if state == "admin_add_id":
