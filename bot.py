@@ -1663,11 +1663,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data.pop("child_state", None)
         with flask_app.app_context():
-            recipients = [
+            recipient_ids = {
                 int(user.telegram_id)
                 for user in BotUser.query.filter_by(bot_id=record_id).all()
-                if int(user.telegram_id) != uid
-            ]
+            }
+            # The owner is always a recipient, even if they are not yet in BotUser.
+            recipient_ids.add(int(owner_id))
+            recipients = sorted(recipient_ids)
         sent_count = 0
         failed_count = 0
         for recipient_id in recipients:
