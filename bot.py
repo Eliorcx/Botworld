@@ -3082,52 +3082,21 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                            else context.user_data.get("child_main_menu_message_id"))
             old_menu_chat_id = (menu_owner.menu_chat_id if menu_owner and menu_owner.menu_chat_id
                                else context.user_data.get("child_main_menu_chat_id") or q.message.chat_id)
-        name = context.application.bot_data.get("botworld_name", "this bot")
-        removal_notice = None
-
-        # Apply the selected Telegram keyboard immediately. A new ReplyKeyboardMarkup
-        # replaces the old keypad; Inline mode explicitly removes the reply keyboard.
-        if style == "inline":
-            removal_notice = await context.bot.send_message(
-                chat_id=q.message.chat_id,
-                text="Updating menu…",
-                reply_markup=ReplyKeyboardRemove()
-            )
-
-        if style == "inline":
-            account = child_account_summary(record_id, uid, q.from_user)
-            menu_message = await context.bot.send_message(
-                chat_id=q.message.chat_id,
-                text=f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}",
-                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
-            )
-        else:
-            menu_message = await context.bot.send_message(
-                chat_id=q.message.chat_id,
-                text=f"👋 Welcome to {name}!\n\nSelect an option below.",
-                reply_markup=child_user_keyboard(child_settings(record_id))
-            )
-
-        # Save the newly displayed menu first, so every later refresh uses this
-        # exact message and the chosen layout without requiring /start.
-        context.user_data["child_main_menu_message_id"] = menu_message.message_id
-        context.user_data["child_main_menu_chat_id"] = menu_message.chat_id
-        context.user_data["child_main_menu_style"] = style
-        with flask_app.app_context():
-            menu_owner = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
-            if menu_owner:
-                menu_owner.menu_message_id = menu_message.message_id
-                menu_owner.menu_chat_id = menu_message.chat_id
-                db.session.commit()
+        # The selected style is saved now. The user will see the new layout
+        # the next time they send /start.
+        await context.bot.send_message(
+            chat_id=q.message.chat_id,
+            text="✅ Updated successfully. Kindly send /start to view the new update."
+        )
         context.user_data.pop("child_state", None)
 
-        # Remove the previous dashboard and the style chooser, but never delete
-        # the newly-created menu.
+        # Remove the old dashboard and style chooser; /start will create
+        # and save the new dashboard in the selected style.
         for obsolete_id, obsolete_chat_id in (
             (old_menu_id, old_menu_chat_id),
             (q.message.message_id if q.message else None, q.message.chat_id if q.message else None),
         ):
-            if obsolete_id and obsolete_chat_id and int(obsolete_id) != int(menu_message.message_id):
+            if obsolete_id and obsolete_chat_id:
                 try:
                     await context.bot.delete_message(
                         chat_id=int(obsolete_chat_id),
@@ -3135,15 +3104,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     )
                 except Exception as exc:
                     log.debug("Could not remove previous menu/chooser message: %s", str(exc)[:160])
-
-        if removal_notice:
-            try:
-                await context.bot.delete_message(
-                    chat_id=removal_notice.chat_id,
-                    message_id=removal_notice.message_id
-                )
-            except Exception as exc:
-                log.debug("Could not remove keyboard-dismissal message: %s", str(exc)[:160])
         return
 
     if data.startswith("user:menu:"):
