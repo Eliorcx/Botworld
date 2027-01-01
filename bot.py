@@ -1402,11 +1402,16 @@ def get_earning_settings():
 
 
 def save_earning_settings(values):
+    values = dict(values or {})
+    fixed_fee = values.get("withdrawal_fee")
+    percentage = values.get("withdrawal_percentage")
+    if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
+        values.pop("withdrawal_percentage", None)
     row = AppSetting.query.filter_by(key="earning_settings").first()
     if not row:
         row = AppSetting(key="earning_settings", value={})
         db.session.add(row)
-    row.value = dict(values)
+    row.value = values
     db.session.commit()
     return row.value
 
@@ -1446,6 +1451,11 @@ def earning_settings_keyboard():
 
 async def show_earning_settings(message):
     values = get_earning_settings()
+    fixed_fee = values.get("withdrawal_fee")
+    percentage = values.get("withdrawal_percentage")
+    if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
+        values.pop("withdrawal_percentage", None)
+        save_earning_settings(values)
     await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
 
 
