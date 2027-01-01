@@ -424,6 +424,48 @@ async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE")
     log.info("%s delivered to owner: user=%s owner_message=%s", label, user.telegram_id, sent.message_id)
     return True
 
+async def notify_owner_of_inbox_item(context, item_id):
+    """Deliver a new queued item immediately; the database row remains pending."""
+    if not OWNER_ID:
+        log.error("Cannot notify owner: OWNER_TELEGRAM_ID is missing.")
+        return
+    try:
+        await show_inbox_item(context.bot, int(OWNER_ID), item_id)
+    except Exception:
+        log.exception("Inbox item %s remains queued; immediate owner notification failed", item_id)
+
+
+async def show_inbox_item(bot, chat_id, item_id):
+    with flask_app.app_context():
+        item = db.session.get(InboxMessage, item_id)
+        if not item or item.status != "open":
+            return
+        user = db.session.get(User, item.user_id)
+        snapshot = {
+            "id": item.id, "category": item.category, "message": item.message,
+            "created_at": item.created_at, "user_id": int(user.telegram_id) if user else None,
+            "name": (user.first_name or "User") if user else "Unknown user",
+            "username": user.username if user else None,
+            "special_id": user.special_id if user else "Unknown"
+        }
+    labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
+    stamp = snapshot["created_at"].strftime("%d %b %Y %H:%M UTC") if snapshot["created_at"] else "Time unavailable"
+    body = (
+        f"📥 {labels.get(snapshot['category'], 'INBOX MESSAGE')}\\n\\n"
+        f"From: {snapshot['name']}\\n"
+        f"Username: @{snapshot['username'] or 'Not set'}\\n"
+        f"Special User ID: {snapshot['special_id']}\\n"
+        f"Telegram ID: {snapshot['user_id']}\\n"
+        f"Received: {stamp}\\n\\n"
+        f"{snapshot['message']}"
+    )
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("↩️ Reply", callback_data=f"inbox:reply:{snapshot['id']}"),
+        InlineKeyboardButton("⏭ Ignore", callback_data=f"inbox:ignore:{snapshot['id']}")
+    ]])
+    await bot.send_message(chat_id, body[:4000], reply_markup=keyboard)
+
+
 async def show_inbox_category(bot, chat_id, category):
     labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
     with flask_app.app_context():
@@ -442,22 +484,7 @@ async def show_inbox_category(bot, chat_id, category):
     if not snapshot:
         await bot.send_message(chat_id, f"✅ No pending {labels[category].lower()} messages.")
         return
-    stamp = snapshot["created_at"].strftime("%d %b %Y %H:%M UTC") if snapshot["created_at"] else "Time unavailable"
-    body = (
-        f"📥 {labels[category]}\n\n"
-        f"From: {snapshot['name']}\n"
-        f"Username: @{snapshot['username'] or 'Not set'}\n"
-        f"Special User ID: {snapshot['special_id']}\n"
-        f"Telegram ID: {snapshot['user_id']}\n"
-        f"Received: {stamp}\n\n"
-        f"{snapshot['message']}"
-    )
-    keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("↩️ Reply", callback_data=f"inbox:reply:{snapshot['id']}"),
-        InlineKeyboardButton("⏭ Ignore", callback_data=f"inbox:ignore:{snapshot['id']}")
-    ]])
-    await bot.send_message(chat_id, body[:4000], reply_markup=keyboard)
-
+    await show_inbox_item(bot, chat_id, snapshot["id"])
 
 async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not is_owner(update.effective_user.id):
@@ -621,8 +648,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
                 db.session.add(SupportMessage(user_id=user.id, message=text))
-                db.session.add(InboxMessage(user_id=user.id, category="support", message=text, status="open"))
+                queued = InboxMessage(user_id=user.id, category="support", message=text, status="open")
+                db.session.add(queued)
                 db.session.commit()
+                queued_id = queued.id
+            await notify_owner_of_inbox_item(context, queued_id)
             clear_flow(context)
             await update.effective_message.reply_text("✅ Your support message has been added to the BOT WORLD support queue.", reply_markup=main_kb())
         except Exception:
@@ -644,8 +674,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.effective_message.reply_text("You already have an ongoing appeal.")
                     return
                 db.session.add(Appeal(user_id=user.id, message=text, status="open"))
-                db.session.add(InboxMessage(user_id=user.id, category="appeals", message=text, status="open"))
+                queued = InboxMessage(user_id=user.id, category="appeals", message=text, status="open")
+                db.session.add(queued)
                 db.session.commit()
+                queued_id = queued.id
+            await notify_owner_of_inbox_item(context, queued_id)
             clear_flow(context)
             await update.effective_message.reply_text("✅ Your appeal has been added to the review queue.")
         except Exception:
@@ -691,8 +724,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
-                db.session.add(InboxMessage(user_id=user.id, category="responses", message=text, status="open"))
+                queued = InboxMessage(user_id=user.id, category="responses", message=text, status="open")
+                db.session.add(queued)
                 db.session.commit()
+                queued_id = queued.id
+            await notify_owner_of_inbox_item(context, queued_id)
             clear_flow(context)
             await update.effective_message.reply_text(
                 "✅ Your reply has been added to the BOT WORLD response queue.",
