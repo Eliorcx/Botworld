@@ -4165,6 +4165,9 @@ async def start_all_created_bots(application: Application):
             await start_managed_bot(record_id)
         except Exception as exc:
             log.error("Saved bot %s could not be restored: %s", record_id, str(exc)[:240])
+    application.bot_data["premium_expiry_monitor"] = asyncio.create_task(
+        premium_expiry_monitor(application)
+    )
 
 
 async def stop_all_created_bots(application: Application):
@@ -4202,9 +4205,6 @@ def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN is required to run the BOT WORLD Creator Bot.")
     application = Application.builder().token(TOKEN).post_init(start_all_created_bots).post_shutdown(stop_all_created_bots).build()
-    async def start_lifecycle_monitor(app):
-        app.bot_data["premium_expiry_monitor"] = asyncio.create_task(premium_expiry_monitor(app))
-    application.post_init_callbacks.append(start_lifecycle_monitor)
     # Run ban enforcement before every command, text message, and callback.
     application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
