@@ -2557,10 +2557,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         with flask_app.app_context():
             runtime_settings = child_settings(record_id)
         if runtime_settings.get("bot_active", True) is False:
-            await q.answer("This bot is currently stopped by its owner.", show_alert=True)
+            await q.message.reply_text("This bot is currently stopped by its owner.")
             return
         if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
-            await q.answer("Withdrawals are currently turned off.", show_alert=True)
+            await q.message.reply_text("Withdrawals are currently turned off.")
             return
 
     if data.startswith("user:config:"):
@@ -3742,7 +3742,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
     if data == "user:admin_status" or data.startswith("user:status:"):
         if uid != child_admin_id(context):
-            await q.answer("Status Settings are available to this bot's owner only.", show_alert=True)
+            await q.message.reply_text("Status Settings are available to this bot's owner only.")
             return
         actions = {
             "user:status:start": ("bot_active", True, "▶️ Bot started. Ordinary users can access it again."),
@@ -3765,7 +3765,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 db.session.commit()
             await q.message.reply_text(notice)
         elif data != "user:admin_status":
-            await q.answer("That Status Settings action is unavailable.", show_alert=True)
+            await q.message.reply_text("That Status Settings action is unavailable.")
             return
         with flask_app.app_context():
             values = child_settings(record_id)
