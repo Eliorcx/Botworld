@@ -45,7 +45,7 @@ def clear_flow(context):
         context.user_data.pop(key, None)
 
 def banned_notice():
-    return "🚫 YOUR BOT WORLD ACCOUNT IS BANNED\\n\\nYou cannot use the main menu or BOT WORLD features while this ban is active. If you believe this is a mistake, request an appeal below."
+    return "🚫 YOUR BOT WORLD ACCOUNT IS BANNED\n\nYou cannot use the main menu or BOT WORLD features while this ban is active. If you believe this is a mistake, request an appeal below."
 
 def appeal_markup():
     return InlineKeyboardMarkup([[InlineKeyboardButton("📝 Request an Appeal", callback_data="appeal:start")]])
@@ -161,7 +161,7 @@ async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
         while True:
             remaining = max(0, int((expiry - utcnow()).total_seconds()))
             if remaining <= 0:
-                await bot.edit_message_text("⏰ PREMIUM EXPIRED\\n\\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
+                await bot.edit_message_text("⏰ PREMIUM EXPIRED\n\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
                 return
             days, rem = divmod(remaining, 86400)
             hours, rem = divmod(rem, 3600)
@@ -176,7 +176,7 @@ async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
                 label = f"{seconds} seconds"
             try:
                 await bot.edit_message_text(
-                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\\n\\nYour Premium has been activated.\\nDuration: {duration_label}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: {label}",
+                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {duration_label}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
                     chat_id=chat_id, message_id=message_id)
             except Exception as exc:
                 if "message is not modified" not in str(exc).lower():
@@ -277,7 +277,7 @@ async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE")
     markup = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{user.telegram_id}")]])
     await context.bot.send_message(
         chat_id=int(OWNER_ID),
-        text=f"💬 {label}\\n\\nFrom: {user.first_name or 'User'}\\nUsername: @{user.username or 'Not set'}\\nSpecial ID: {user.special_id}\\nTelegram ID: {user.telegram_id}\\n\\n{message}",
+        text=f"💬 {label}\n\nFrom: {user.first_name or 'User'}\nUsername: @{user.username or 'Not set'}\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{message}",
         reply_markup=markup)
     return True
 
@@ -374,7 +374,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.effective_message.reply_text(
                     f"📊 BOT WORLD STATISTICS\n\n👥 Total Users: {total_users}\n"
                     f"🤖 Total Bots Created: {total_created}\n🗑 Total Bots Deleted: {total_deleted}\n"
-                    f"💎 Active Premium Users: {total_premium}\\n\\n👤 Created by Elior", reply_markup=main_kb())
+                    f"💎 Active Premium Users: {total_premium}\n\n👤 Created by Elior", reply_markup=main_kb())
             elif text == "💬 Support":
                 context.user_data["state"] = "support_message"
                 await update.effective_message.reply_text("💬 BOT WORLD SUPPORT\n\nSend your message here. Our admin will receive it and can reply directly.", reply_markup=main_kb())
@@ -398,7 +398,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.commit()
         except Exception as exc:
             log.exception("Could not forward support message")
-            await update.effective_message.reply_text(f"❌ Your support message could not be delivered. Please try again.\\n\\nReason: {str(exc)[:120]}", reply_markup=main_kb())
+            await update.effective_message.reply_text(f"❌ Your support message could not be delivered. Please try again.\n\nReason: {str(exc)[:120]}", reply_markup=main_kb())
             return
         clear_flow(context)
         await update.effective_message.reply_text("✅ Your support message has been delivered to the BOT WORLD admin.", reply_markup=main_kb())
@@ -421,7 +421,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.commit()
         except Exception as exc:
             log.exception("Could not forward appeal")
-            await update.effective_message.reply_text(f"❌ Your appeal could not be delivered. Please try again.\\n\\nReason: {str(exc)[:120]}")
+            await update.effective_message.reply_text(f"❌ Your appeal could not be delivered. Please try again.\n\nReason: {str(exc)[:120]}")
             return
         clear_flow(context)
         await update.effective_message.reply_text("✅ Your appeal has been delivered for review.")
@@ -467,13 +467,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 special_id = user.special_id if user else "Unknown"
             markup = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{uid}")]])
             await context.bot.send_message(chat_id=int(OWNER_ID),
-                text=f"↩️ REPLY TO ADMIN MESSAGE\\n\\nFrom: {update.effective_user.first_name or 'User'}\\nUsername: @{update.effective_user.username or 'Not set'}\\nSpecial ID: {special_id}\\n\\n{text}",
+                text=f"↩️ REPLY TO ADMIN MESSAGE\n\nFrom: {update.effective_user.first_name or 'User'}\nUsername: @{update.effective_user.username or 'Not set'}\nSpecial ID: {special_id}\n\n{text}",
                 reply_markup=markup)
             clear_flow(context)
             await update.effective_message.reply_text("✅ Your reply has been delivered to the BOT WORLD admin.", reply_markup=main_kb())
         except Exception as exc:
             log.exception("Could not deliver user reply")
-            await update.effective_message.reply_text(f"❌ Your reply could not be delivered. Please try again.\\n\\nReason: {str(exc)[:120]}", reply_markup=main_kb())
+            await update.effective_message.reply_text(f"❌ Your reply could not be delivered. Please try again.\n\nReason: {str(exc)[:120]}", reply_markup=main_kb())
         return
 
     if not is_owner(uid):
@@ -555,14 +555,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.session.commit()
         clear_flow(context)
         sent = await update.effective_message.reply_text(
-            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\\n\\nYour Premium has been activated.\\nDuration: {text}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: updating…",
+            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: updating…",
             reply_markup=admin_kb())
         try:
             with flask_app.app_context():
                 activated_user = User.query.filter_by(premium_until=expiry).first()
                 if activated_user:
                     await context.bot.send_message(activated_user.telegram_id,
-                        f"💎 YOUR PREMIUM HAS BEEN ACTIVATED\\n\\nDuration: {text}\\nExpiry time: {context_duration(expiry)}")
+                        f"💎 YOUR PREMIUM HAS BEEN ACTIVATED\n\nDuration: {text}\nExpiry time: {context_duration(expiry)}")
         except Exception:
             log.exception("Could not notify Premium user")
         context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
@@ -608,7 +608,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if OWNER_ID:
             try:
                 await context.bot.send_message(chat_id=int(OWNER_ID),
-                    text=f"↩️ REPLY TO ADMIN MESSAGE\\n\\nFrom Telegram ID: {uid}\\n\\n{text}")
+                    text=f"↩️ REPLY TO ADMIN MESSAGE\n\nFrom Telegram ID: {uid}\n\n{text}")
                 await update.effective_message.reply_text("✅ Your reply has been sent to the BOT WORLD admin.", reply_markup=main_kb())
             except Exception:
                 await update.effective_message.reply_text("Your reply could not be delivered. Please try again later.", reply_markup=main_kb())
