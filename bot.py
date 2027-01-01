@@ -1185,16 +1185,18 @@ def child_money(value):
         return "0.00"
 
 
-EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "withdrawal_fee", "withdrawal_percentage")
+EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage")
 
 
 def earning_settings_text(values):
     fixed, percent, daily = values.get("withdrawal_fee"), values.get("withdrawal_percentage"), values.get("bonus_amount")
+    welcome = values.get("welcome_bonus")
     return ("💰 EARNING SETTINGS\\n\\n"
         f"Referral Reward: {child_money(values.get('referral_reward', 0))}\\n"
         f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\\n"
         f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\\n"
         f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\\n"
+        f"Welcome Bonus: {child_money(welcome) if welcome not in (None, '', 0, '0') else 'OFF'}\\n"
         f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\\n"
         f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\\n\\n"
         "These settings apply only to this created bot.")
@@ -1206,6 +1208,7 @@ def earning_settings_keyboard():
         [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="user:earning:set:minimum_withdrawal"), InlineKeyboardButton("Set Maximum Withdrawal", callback_data="user:earning:set:maximum_withdrawal")],
         [InlineKeyboardButton("Create Gift Code", callback_data="user:earning:gift:create"), InlineKeyboardButton("Gift Codes", callback_data="user:earning:gift:list:0")],
         [InlineKeyboardButton("Set Daily Bonus", callback_data="user:earning:set:bonus_amount"), InlineKeyboardButton("Delete Daily Bonus", callback_data="user:earning:remove:bonus_amount")],
+        [InlineKeyboardButton("Set Welcome Bonus", callback_data="user:earning:set:welcome_bonus"), InlineKeyboardButton("Remove Welcome Bonus", callback_data="user:earning:remove:welcome_bonus")],
         [InlineKeyboardButton("Set Withdrawal Fee", callback_data="user:earning:set:withdrawal_fee"), InlineKeyboardButton("Remove Withdrawal Fee", callback_data="user:earning:remove:withdrawal_fee")],
         [InlineKeyboardButton("Set Withdrawal Percentage", callback_data="user:earning:set:withdrawal_percentage"), InlineKeyboardButton("Remove Withdrawal Percentage", callback_data="user:earning:remove:withdrawal_percentage")],
         [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
@@ -1277,9 +1280,9 @@ def child_admin_id(context):
     return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
 
 
-async def child_menu(message, name, first_visit=False):
+async def child_menu(message, name, first_visit=False, welcome_bonus_notice=""):
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
-    await message.reply_text(f"👋 Welcome to {name}!\n\n{suffix}", reply_markup=child_user_keyboard())
+    await message.reply_text(f"👋 Welcome to {name}!\\n\\n{suffix}{welcome_bonus_notice}", reply_markup=child_user_keyboard())
 
 
 async def verify_created_bot_member(user_details):
@@ -1553,6 +1556,20 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
     referral_inviter_id = None
     with flask_app.app_context():
         user, created = child_user(record_id, telegram_user, referrer_id)
+        if created:
+            settings = child_settings(record_id)
+            try:
+                welcome_bonus = max(0.0, float(settings.get("welcome_bonus", 0) or 0))
+            except (TypeError, ValueError):
+                welcome_bonus = 0.0
+            if welcome_bonus > 0:
+                user.balance = float(user.balance or 0) + welcome_bonus
+                db.session.commit()
+                welcome_bonus_notice = f"\\n\\n🎁 Welcome bonus added: {child_money(welcome_bonus)}"
+            else:
+                welcome_bonus_notice = ""
+        else:
+            welcome_bonus_notice = ""
         if created and user.referred_by:
             inviter = db.session.get(BotUser, user.referred_by)
             if inviter and inviter.bot_id == record_id and inviter.telegram_id != telegram_user.id:
@@ -1608,7 +1625,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
             "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
             "This one-time notice will not appear again."
         )
-    await child_menu(message, name, first_visit=created)
+    await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice)
 
 
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1819,10 +1836,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
             key = parts[3]
             context.user_data["child_state"] = "earning_set:" + key
-            prompts = {"referral_reward":"Enter the referral reward amount.", "minimum_withdrawal":"Enter the minimum withdrawal amount.", "maximum_withdrawal":"Enter the maximum withdrawal amount.", "bonus_amount":"Enter the daily bonus amount.", "withdrawal_fee":"Enter the fixed withdrawal fee.", "withdrawal_percentage":"Enter the withdrawal percentage (0–100)."}
+            prompts = {"referral_reward":"Enter the referral reward amount.", "minimum_withdrawal":"Enter the minimum withdrawal amount.", "maximum_withdrawal":"Enter the maximum withdrawal amount.", "bonus_amount":"Enter the daily bonus amount.", "welcome_bonus":"Enter the welcome bonus amount for each new user.", "withdrawal_fee":"Enter the fixed withdrawal fee.", "withdrawal_percentage":"Enter the withdrawal percentage (0–100)."}
             await q.message.reply_text(prompts[key] + "\\n\\nSend a number. Enter 0 to disable.")
             return
-        if len(parts) == 4 and parts[2] == "remove" and parts[3] in ("bonus_amount", "withdrawal_fee", "withdrawal_percentage"):
+        if len(parts) == 4 and parts[2] == "remove" and parts[3] in ("bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage"):
             with flask_app.app_context():
                 config = BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config:
