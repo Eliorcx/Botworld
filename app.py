@@ -37,7 +37,7 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY")
 
 if not app.config["SECRET_KEY"]:
-    raise RuntimeError("SECRET_KEY must be configured in Render.")
+    raise RuntimeError("SECRET_KEY must be configured in the hosting environment.")
 
 db = SQLAlchemy(app)
 
@@ -48,10 +48,10 @@ SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "Elior_plus").strip()
 
 FERNET_KEY = os.getenv("FERNET_KEY", "").strip()
 
-if not FERNET_KEY:
-    raise RuntimeError("FERNET_KEY must be configured in Render.")
-
-cipher = Fernet(FERNET_KEY.encode())
+# Keep the web app and creator bot able to start when the encryption key
+# has not yet been added to the hosting environment. Existing encrypted
+# tokens still require the original FERNET_KEY to be decrypted.
+cipher = Fernet(FERNET_KEY.encode()) if FERNET_KEY else None
 
 
 # --------------------------------------------------
@@ -162,14 +162,23 @@ def generate_special_id():
 
 
 def encrypt_token(token):
+    if cipher is None:
+        raise RuntimeError(
+            "Bot-token encryption is not configured. Add the original "
+            "FERNET_KEY in the hosting environment before connecting bots."
+        )
     return cipher.encrypt(token.encode()).decode()
 
 
 def decrypt_token(token):
+    if cipher is None:
+        raise RuntimeError(
+            "The original FERNET_KEY is required to read saved bot tokens."
+        )
     try:
         return cipher.decrypt(token.encode()).decode()
     except InvalidToken:
-        raise ValueError("Stored bot token cannot be decrypted.")
+        raise ValueError("Stored bot token cannot be decrypted with the configured FERNET_KEY.")
 
 
 def telegram_request(method, token=None, payload=None):
