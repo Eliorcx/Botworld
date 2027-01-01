@@ -1498,6 +1498,22 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+    if (query.data or "") == "join:whatsapp_next":
+        record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            channels = settings.get("whatsapp_channels", []) or []
+            count = max(1, min(20, int(settings.get("whatsapp_appearance_count", 1) or 1)))
+        if channels:
+            seen = int(context.user_data.get("whatsapp_prompt_seen", 0) or 0) + 1
+            context.user_data["whatsapp_prompt_seen"] = seen
+            if seen < count:
+                await child_whatsapp_prompt(query.message, context)
+                return
+        context.user_data.pop("whatsapp_prompt_seen", None)
+        referrer_id = context.user_data.pop("pending_whatsapp_referrer_id", None)
+        await open_created_bot_menu(query.message, context, query.from_user, referrer_id)
+        return
     telegram_user = query.from_user
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     relay_details = {
@@ -1713,23 +1729,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             "📢 BROADCAST\n\nSend the message or media you want to broadcast. "
             "It will be copied to all users of this bot."
         )
-        return
-
-    if data == "join:whatsapp_next":
-        record_id = int(context.application.bot_data.get("botworld_record_id", 0))
-        with flask_app.app_context():
-            settings = child_settings(record_id)
-            channels = settings.get("whatsapp_channels", []) or []
-            count = max(1, min(20, int(settings.get("whatsapp_appearance_count", 1) or 1)))
-        if channels:
-            seen = int(context.user_data.get("whatsapp_prompt_seen", 0) or 0) + 1
-            context.user_data["whatsapp_prompt_seen"] = seen
-            if seen < count:
-                await child_whatsapp_prompt(q.message, context)
-                return
-        context.user_data.pop("whatsapp_prompt_seen", None)
-        referrer_id = context.user_data.pop("pending_whatsapp_referrer_id", None)
-        await open_created_bot_menu(q.message, context, q.from_user, referrer_id)
         return
 
     if data == "user:invite_stats":
