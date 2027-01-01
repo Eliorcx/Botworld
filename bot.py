@@ -1425,9 +1425,10 @@ async def show_withdrawal_settings(message, context):
         settings = child_settings(rid)
         owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
         premium = bool(owner and owner.is_premium)
+        withdrawal_state = "ON" if settings.get("withdrawal_enabled", True) is not False else "OFF"
     await message.reply_text(
         "💳 WITHDRAWAL SETTINGS\n\n"
-        f"Withdrawal: {'ON' if settings.get('withdrawal_enabled', True) is not False else 'OFF'}\n"
+        f"Withdrawal: {withdrawal_state}\n"
         f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') or 'Not set'}",
@@ -2328,6 +2329,8 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
         ))
         db.session.commit()
     base_url = (MINI_APP_URL or "https://botworld.go.altare.global").strip().rstrip("/")
+    if base_url.endswith("/miniapp"):
+        base_url = base_url[:-8]
     verify_url = base_url + "/miniapp/verify/" + ticket
     rows = [[InlineKeyboardButton("🔐 Verify Your Account", web_app=WebAppInfo(url=verify_url))]]
     if allow_unverified:
