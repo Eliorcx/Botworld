@@ -4,7 +4,7 @@ import os
 import re
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
 from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, generate_special_id, encrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -56,6 +56,48 @@ def banned_notice(reason=None):
 async def send_banned_notice(message, reason=None):
     await message.reply_text("🚫 Your BOT WORLD account is banned. The main menu and all BOT WORLD features are unavailable.", reply_markup=ReplyKeyboardRemove())
     await message.reply_text(banned_notice(reason), reply_markup=appeal_markup())
+
+async def enforce_ban_for_every_update(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Block every update from banned non-owner accounts except submitting an appeal."""
+    user = update.effective_user
+    if not user or is_owner(user.id):
+        return
+    with flask_app.app_context():
+        record = User.query.filter_by(telegram_id=int(user.id)).first()
+        banned = bool(record and record.banned)
+        reason = record.ban_reason if record else None
+    if not banned:
+        return
+
+    # The sole permitted interaction for a banned account is opening the appeal
+    # flow and then submitting its appeal text.
+    query = update.callback_query
+    if query and (query.data or "") == "appeal:start":
+        return
+    message = update.effective_message
+    text = (message.text or "").strip() if message else ""
+    is_appeal_submission = (
+        bool(message)
+        and context.user_data.get("state") == "appeal_message"
+        and bool(text)
+        and text not in sum(MAIN_MENU, [])
+        and text.lower() not in CANCEL_WORDS
+        and not text.startswith("/")
+    )
+    if is_appeal_submission:
+        return
+
+    clear_flow(context)
+    if query:
+        try:
+            await query.answer("Your account is banned. Only appeals are allowed.", show_alert=True)
+        except Exception:
+            log.exception("Could not show banned-account alert")
+        if query.message:
+            await send_banned_notice(query.message, reason)
+    elif message:
+        await send_banned_notice(message, reason)
+    raise ApplicationHandlerStop
 
 def get_user(tg_user):
     user = User.query.filter_by(telegram_id=int(tg_user.id)).first()
@@ -736,6 +778,8 @@ def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN is required to run the BOT WORLD Creator Bot.")
     application = Application.builder().token(TOKEN).build()
+    # Run ban enforcement before every command, text message, and callback.
+    application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("admin", admin_command))
     application.add_handler(CommandHandler("cancel", lambda update, context: cancel_command(update, context)))
