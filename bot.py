@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, AppSetting, GiftCode, GiftCodeRedemption, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -33,6 +33,7 @@ ADMIN_MENU = [
     ["➖ Disable Premium", "🚫 Ban User"],
     ["♻️ Unban User", "📢 Broadcast"],
     ["📥 Inbox"],
+    ["💰 Earning Settings"],
     ["⬅️ Main Menu"],
 ]
 CANCEL_WORDS = {"cancel", "❌ cancel", "⬅️ main menu", "main menu"}
@@ -1181,9 +1182,99 @@ def child_money(value):
         return "0.00"
 
 
+EARNING_SETTING_KEYS = (
+    "referral_reward", "minimum_withdrawal", "maximum_withdrawal",
+    "bonus_amount", "withdrawal_fee", "withdrawal_percentage"
+)
+
+
+def get_earning_settings():
+    row = AppSetting.query.filter_by(key="earning_settings").first()
+    values = dict(row.value or {}) if row and isinstance(row.value, dict) else {}
+    return values
+
+
+def save_earning_settings(values):
+    row = AppSetting.query.filter_by(key="earning_settings").first()
+    if not row:
+        row = AppSetting(key="earning_settings", value={})
+        db.session.add(row)
+    row.value = dict(values)
+    db.session.commit()
+    return row.value
+
+
+def earning_settings_text(values):
+    fixed = values.get("withdrawal_fee")
+    percent = values.get("withdrawal_percentage")
+    daily = values.get("bonus_amount")
+    return (
+        "💰 BOT WORLD EARNING SETTINGS\\n\\n"
+        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\\n"
+        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\\n"
+        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\\n"
+        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\\n"
+        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\\n"
+        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\\n\\n"
+        "These earning settings apply to all created bots."
+    )
+
+
+def earning_settings_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Set Referral Reward", callback_data="earning:set:referral_reward")],
+        [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="earning:set:minimum_withdrawal"),
+         InlineKeyboardButton("Set Maximum Withdrawal", callback_data="earning:set:maximum_withdrawal")],
+        [InlineKeyboardButton("Create Gift Code", callback_data="earning:gift:create"),
+         InlineKeyboardButton("Gift Codes", callback_data="earning:gift:list")],
+        [InlineKeyboardButton("Set Daily Bonus", callback_data="earning:set:bonus_amount"),
+         InlineKeyboardButton("Delete Daily Bonus", callback_data="earning:remove:bonus_amount")],
+        [InlineKeyboardButton("Set Withdrawal Fee", callback_data="earning:set:withdrawal_fee"),
+         InlineKeyboardButton("Remove Withdrawal Fee", callback_data="earning:remove:withdrawal_fee")],
+        [InlineKeyboardButton("Set Withdrawal Percentage", callback_data="earning:set:withdrawal_percentage"),
+         InlineKeyboardButton("Remove Withdrawal Percentage", callback_data="earning:remove:withdrawal_percentage")],
+        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="earning:admin")]
+    ])
+
+
+async def show_earning_settings(message):
+    values = get_earning_settings()
+    await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
+
+
+async def show_gift_codes(message):
+    codes = GiftCode.query.order_by(GiftCode.created_at.desc()).limit(30).all()
+    if not codes:
+        await message.reply_text(
+            "🎟 GIFT CODES\\n\\nNo gift codes have been created yet.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")]])
+        )
+        return
+    rows = []
+    sections = []
+    for code in codes:
+        used = GiftCodeRedemption.query.filter_by(gift_code_id=code.id).count()
+        sections.append(
+            f"🎟 {code.code}\\n"
+            f"Amount: {child_money(code.amount)}\\n"
+            f"Used: {used}/{code.max_uses}"
+        )
+        rows.append([InlineKeyboardButton(f"🗑 Delete {code.code}", callback_data=f"earning:gift:delete:{code.id}")])
+    rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")])
+    await message.reply_text(
+        "🎟 GIFT CODES\\n\\n" + "\\n\\n────────────\\n\\n".join(sections),
+        reply_markup=InlineKeyboardMarkup(rows)
+    )
+
+
 def child_settings(record_id):
     config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-    return dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+    values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+    # BOT WORLD owner controls the earning rules centrally for every created bot.
+    global_values = get_earning_settings()
+    for key in EARNING_SETTING_KEYS:
+        values[key] = global_values.get(key, 0)
+    return values
 
 
 def child_user(record_id, tg_user, referrer_id=None):
