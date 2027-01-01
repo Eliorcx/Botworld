@@ -1481,17 +1481,14 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
             referrer_id = int(match.group(1))
     telegram_user = update.effective_user
 
-    # Returning users already have their main menu; /start must not replace it.
+    # /start is only the channel-list entry point for every user,
+    # including returning users and the bot owner. It never opens the menu.
     with flask_app.app_context():
         existing_user = BotUser.query.filter_by(
             bot_id=record_id, telegram_id=telegram_user.id
         ).first()
-    if existing_user:
-        return
-
-    # Every first-time user, including the bot owner, sees the channel list first.
-    # Membership is checked only after they press "I've Joined".
-    context.user_data["pending_referrer_id"] = referrer_id
+    context.user_data["pending_referrer_id"] = None if existing_user else referrer_id
+    context.user_data.pop("pending_whatsapp_referrer_id", None)
     context.user_data.pop("whatsapp_prompt_seen", None)
     await child_join_prompt(update.effective_message, name, context)
 
