@@ -580,7 +580,7 @@ async def show_inbox_item(bot, chat_id, item_id):
             "username": user.username if user else None,
             "special_id": user.special_id if user else "Unknown"
         }
-    labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
+    labels = {"appeals": "BAN APPEAL", "support": "🔔 REVIEW NEEDED — SUPPORT", "responses": "USER RESPONSE"}
     stamp = snapshot["created_at"].strftime("%d %b %Y %H:%M UTC") if snapshot["created_at"] else "Time unavailable"
     body = (
         f"📥 {labels.get(snapshot['category'], 'INBOX MESSAGE')}\n\n"
@@ -688,6 +688,8 @@ def botworld_support_answer(message):
     q = re.sub(r"[^a-z0-9@+]+", " ", (message or "").lower()).strip()
     if not q:
         return None
+    if re.fullmatch(r"\d+\s*[+*/-]\s*\d+\s*[=?]?", q):
+        return "I’m sorry, I can’t help with that. I’m here to assist you with BOT WORLD."
     escalation_terms = (
         "banned", "unban", "blocked my account", "account restricted",
         "payment", "transfer", "receipt", "premium not", "premium didn't",
@@ -1358,7 +1360,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         if appeal:
                             appeal.status = "reviewed"
                     elif item.category == "support":
-                        support = SupportMessage.query.filter_by(user_id=item.user_id, message=item.message, is_read=False).first()
+                        support = SupportMessage.query.filter_by(user_id=item.user_id, message=item.message).order_by(SupportMessage.created_at.desc()).first()
                         if support:
                             support.reply = text
                             support.is_read = True
