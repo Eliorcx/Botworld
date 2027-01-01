@@ -1273,31 +1273,20 @@ def child_config_item_action_keyboard(settings, kind, key, style=None):
     ])
 
 
-def child_config_root_keyboard(style):
-    if style == "inline":
-        return InlineKeyboardMarkup([
-            [InlineKeyboardButton("🏠 Main Menu", callback_data="user:config:menu:root")],
-            [InlineKeyboardButton("💳 Payment Watermark", callback_data="user:config:watermark")],
-            [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
-        ])
-    return ReplyKeyboardMarkup([
-        ["🏠 Main Menu", "💳 Payment Watermark"],
-        ["⬅️ Admin Panel"]
-    ], resize_keyboard=True, is_persistent=True)
+def child_config_root_keyboard(style=None):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🏠 Main Menu", callback_data="user:config:menu:root")],
+        [InlineKeyboardButton("💳 Created By Username", callback_data="user:config:watermark")],
+        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+    ])
 
 
-def child_config_watermark_keyboard(style):
-    if style == "inline":
-        return InlineKeyboardMarkup([
-            [InlineKeyboardButton("✏️ Set Created By Username", callback_data="user:config:watermark:set")],
-            [InlineKeyboardButton("🗑 Remove Payment Watermark", callback_data="user:config:watermark:remove")],
-            [InlineKeyboardButton("⬅️ Configuration", callback_data="user:admin_config")]
-        ])
-    return ReplyKeyboardMarkup([
-        ["✏️ Set Created By Username"],
-        ["🗑 Remove Payment Watermark"],
-        ["⬅️ Configuration"]
-    ], resize_keyboard=True, is_persistent=True)
+def child_config_watermark_keyboard(style=None):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✏️ Set Created By Username", callback_data="user:config:watermark:set")],
+        [InlineKeyboardButton("🗑 Remove Created By Username", callback_data="user:config:watermark:remove")],
+        [InlineKeyboardButton("⬅️ Configuration", callback_data="user:admin_config")]
+    ])
 
 
 def child_user_keyboard(settings=None):
@@ -1479,23 +1468,26 @@ WITHDRAWAL_FORMATS = {
 }
 
 def withdrawal_settings_keyboard(settings, premium):
-    approval = bool(settings.get("approve_withdrawals"))
+    auto_approve = bool(settings.get("auto_approve_withdrawals"))
+    payment_channel = settings.get("payment_channel")
+    has_payment_channel = isinstance(payment_channel, dict) and bool(payment_channel.get("chat_id"))
     rows = [
         [InlineKeyboardButton("🟢 Turn On Withdrawal", callback_data="user:wd:enable:on"),
          InlineKeyboardButton("🔴 Turn Off Withdrawal", callback_data="user:wd:enable:off")],
-        [InlineKeyboardButton("🏦 Set Withdrawal Account", callback_data="user:wd:account:set"),
-         InlineKeyboardButton("🗑 Remove Withdrawal Account", callback_data="user:wd:account:remove")],
         [InlineKeyboardButton("📅 Set Withdrawal Limit", callback_data="user:wd:limits"),
          InlineKeyboardButton("🗑 Remove Withdrawal Limit", callback_data="user:wd:limitremove")],
         [InlineKeyboardButton("🖼 Set Withdrawal Photo", callback_data="user:wd:photo:set"),
          InlineKeyboardButton("🗑 Remove Withdrawal Photo", callback_data="user:wd:photo:remove")],
         [InlineKeyboardButton("📝 Set Withdrawal Format", callback_data="user:wd:format")],
     ]
-    if premium:
-        rows.append([InlineKeyboardButton("🔴 Turn Off Approve Withdrawals" if approval else "🟢 Turn On Approve Withdrawals",
-                                          callback_data="user:wd:approval:" + ("off" if approval else "on"))])
+    if premium and has_payment_channel:
+        rows.append([InlineKeyboardButton(
+            "🔴 Turn Off Auto Approve Withdrawals" if auto_approve else "🟢 Turn On Auto Approve Withdrawals",
+            callback_data="user:wd:approval:" + ("off" if auto_approve else "on")
+        )])
     rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
     return InlineKeyboardMarkup(rows)
+
 
 async def show_withdrawal_settings(message, context):
     rid = int(context.application.bot_data.get("botworld_record_id", 0))
@@ -1503,12 +1495,27 @@ async def show_withdrawal_settings(message, context):
         settings = child_settings(rid)
         owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
         premium = bool(owner and owner.is_premium)
+        payment_channel = settings.get("payment_channel")
+        has_payment_channel = isinstance(payment_channel, dict) and bool(payment_channel.get("chat_id"))
+        if premium and not has_payment_channel and not settings.get("auto_approve_withdrawals"):
+            config = BotConfiguration.query.filter_by(bot_id=rid).first()
+            if not config:
+                config = BotConfiguration(bot_id=rid, settings={})
+                db.session.add(config)
+            values = dict(config.settings or {})
+            values["auto_approve_withdrawals"] = True
+            values.pop("approve_withdrawals", None)
+            config.settings = values
+            db.session.commit()
+            settings["auto_approve_withdrawals"] = True
         withdrawal_state = "ON" if settings.get("withdrawal_enabled", True) is not False else "OFF"
+    auto_state = "ON" if settings.get("auto_approve_withdrawals") else "OFF"
+    payment_state = "Added" if has_payment_channel else "Not added"
     await message.reply_text(
         "💳 WITHDRAWAL SETTINGS\n\n"
         f"Withdrawal: {withdrawal_state}\n"
-        f"Withdrawal Account: {settings.get('payment_channel', {}).get('title', 'Not set') if isinstance(settings.get('payment_channel'), dict) else 'Not set'}\n"
-        f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
+        f"Payment Channel: {payment_state}\n"
+        f"Auto Approve Withdrawals: {auto_state}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') is not None else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') if settings.get('daily_withdrawal_count_limit') is not None else 'Not set'}",
         reply_markup=withdrawal_settings_keyboard(settings, premium))
@@ -1528,8 +1535,7 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
     watermark = "" if settings.get("payment_watermark_removed") else str(
         settings.get("payment_watermark_username") or "@Bot_worldx_bot"
     )
-    bot_username = str(getattr(context.bot, "username", "") or "").strip().lstrip("@")
-    created_by = "@" + bot_username if bot_username else watermark
+    created_by = watermark
     rendered = WITHDRAWAL_FORMATS[status][page].format(
         user_id=user.telegram_id,
         amount=child_money(withdrawal.amount), fee=child_money(withdrawal.fee),
@@ -1651,6 +1657,10 @@ async def show_child_gift_codes(message, record_id, page=0):
 def child_settings(record_id):
     config = BotConfiguration.query.filter_by(bot_id=record_id).first()
     values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+    # Legacy approve_withdrawals=True meant manual approval; the new setting is
+    # explicit: auto_approve_withdrawals=True means automatically mark PAID.
+    if "auto_approve_withdrawals" not in values and "approve_withdrawals" in values:
+        values["auto_approve_withdrawals"] = not bool(values.get("approve_withdrawals"))
     for key in EARNING_SETTING_KEYS:
         values.setdefault(key, 0)
     return values
@@ -3357,30 +3367,22 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await show_withdrawal_settings(q.message,context); return
         if action=="approval" and option in ("on","off"):
             if not premium:
-                await q.answer("Approve Withdrawals is a Premium feature.",show_alert=True); return
+                await q.answer("Auto Approve Withdrawals is a Premium feature.",show_alert=True); return
             with flask_app.app_context():
                 config=BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
-                values=dict(config.settings or {}); values["approve_withdrawals"]=option=="on"
-                config.settings=values; db.session.commit()
-            await q.message.reply_text("✅ Approve Withdrawals turned "+("ON" if option=="on" else "OFF")+".")
+                values=dict(config.settings or {})
+                payment_channel=values.get("payment_channel")
+                has_payment_channel=isinstance(payment_channel,dict) and bool(payment_channel.get("chat_id"))
+                if option=="off" and not has_payment_channel:
+                    await q.answer("Add a Payment Channel before turning Auto Approve OFF.",show_alert=True)
+                    return
+                values["auto_approve_withdrawals"]=option=="on"
+                values.pop("approve_withdrawals",None)
+                config.settings=values
+                db.session.commit()
+            await q.message.reply_text("✅ Auto Approve Withdrawals turned "+("ON" if option=="on" else "OFF")+".")
             await show_withdrawal_settings(q.message,context); return
-        if action=="account" and option=="set":
-            context.user_data["child_state"]="channel_add_payment_link"
-            context.user_data["return_to_withdrawal_settings"]=True
-            await q.message.reply_text("🏦 Enter the public Telegram channel link to use as the Withdrawal Account. The bot must be an administrator in that channel.")
-            return
-        if action=="account" and option=="remove":
-            with flask_app.app_context():
-                config=BotConfiguration.query.filter_by(bot_id=record_id).first()
-                values=dict(config.settings or {}) if config and isinstance(config.settings,dict) else {}
-                removed=bool(values.pop("payment_channel",None))
-                if config and removed:
-                    config.settings=values
-                    db.session.commit()
-            await q.message.reply_text("✅ Withdrawal Account removed." if removed else "No Withdrawal Account is set.")
-            await show_withdrawal_settings(q.message,context)
-            return
         if action=="limitremove":
             with flask_app.app_context():
                 config=BotConfiguration.query.filter_by(bot_id=record_id).first()
@@ -4200,24 +4202,26 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium=bool(owner and owner.is_premium)
             payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
-            # Without a Payment Channel, Premium withdrawals must always go to
-            # the owner for manual approval, regardless of the previous toggle.
+            # A missing Payment Channel forces Auto Approve ON. Once a channel
+            # exists, OFF means the request remains PENDING for owner review.
             if owner_is_premium and not payment_destination:
                 config = BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config:
                     config = BotConfiguration(bot_id=record_id, settings={})
                     db.session.add(config)
                 updated_settings = dict(config.settings or {})
-                updated_settings["approve_withdrawals"] = True
+                updated_settings["auto_approve_withdrawals"] = True
+                updated_settings.pop("approve_withdrawals", None)
                 config.settings = updated_settings
                 db.session.commit()
                 settings = updated_settings
             if not payment_destination and not owner_is_premium:
                 await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner must configure a Payment Channel before withdrawals can be requested.")
                 return
-            # Free owners always receive pending requests without premium review controls.
-            # Premium owners require approval when enabled or when no Payment Channel exists.
-            needs_approval = (not owner_is_premium) or bool(settings.get("approve_withdrawals")) or not payment_destination
+            auto_approve = bool(settings.get("auto_approve_withdrawals"))
+            # Free owners retain the existing pending workflow; Premium owners
+            # use the Auto Approve switch when a Payment Channel is configured.
+            needs_approval = (not owner_is_premium) or not auto_approve
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -5240,6 +5244,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if kind == "payment":
                 channel["title"] = "Payment Channel"
                 settings["payment_channel"] = channel
+                # Adding a Payment Channel makes the Auto Approve setting
+                # available to the owner; preserve its current ON/OFF choice.
             else:
                 key = "force_join_channels" if kind == "force" else "normal_channels"
                 entries = list(settings.get(key, []) or [])
@@ -5604,7 +5610,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     config = BotConfiguration(bot_id=record_id, settings={})
                     db.session.add(config)
                 updated_settings = dict(config.settings or {})
-                updated_settings["approve_withdrawals"] = True
+                updated_settings["auto_approve_withdrawals"] = True
+                updated_settings.pop("approve_withdrawals", None)
                 config.settings = updated_settings
                 db.session.commit()
                 settings = updated_settings
