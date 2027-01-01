@@ -1213,26 +1213,47 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # CREATED BOT USER EXPERIENCE (ADMIN PANEL EXCLUDED)
 
-def child_user_keyboard():
-    return ReplyKeyboardMarkup([
-        ["👤 Account", "👥 Invite"],
-        ["📋 Tasks", "🎁 Bonus"],
-        ["🎟 Gift Code", "💸 Withdraw"],
-        ["💬 Support", "📊 Statistics"],
-    ], resize_keyboard=True, is_persistent=True)
+CHILD_MENU_ITEMS = {
+    "account": ("👤 Account", "account"),
+    "invite": ("👥 Invite", "invite"),
+    "tasks": ("📋 Tasks", "tasks"),
+    "bonus": ("🎁 Bonus", "bonus"),
+    "gift": ("🎟 Gift Code", "gift"),
+    "withdraw": ("💸 Withdraw", "withdraw"),
+    "support": ("💬 Support", "support"),
+    "statistics": ("📊 Statistics", "statistics"),
+    "refresh": ("🔄 Refresh", "refresh"),
+}
 
 
-def child_inline_menu_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("👥 Invite", callback_data="user:menu:invite"),
-         InlineKeyboardButton("📋 Tasks", callback_data="user:menu:tasks")],
-        [InlineKeyboardButton("🎁 Bonus", callback_data="user:menu:bonus"),
-         InlineKeyboardButton("🎟 Gift Code", callback_data="user:menu:gift")],
-        [InlineKeyboardButton("💸 Withdraw", callback_data="user:menu:withdraw"),
-         InlineKeyboardButton("💬 Support", callback_data="user:menu:support")],
-        [InlineKeyboardButton("📊 Statistics", callback_data="user:menu:statistics"),
-         InlineKeyboardButton("🔄 Refresh", callback_data="user:menu:refresh")]
-    ])
+def child_menu_label(settings, key):
+    defaults = CHILD_MENU_ITEMS[key][0]
+    custom = dict(settings.get("menu_labels") or {})
+    return str(custom.get(key, defaults))[:48]
+
+
+def child_user_keyboard(settings=None):
+    settings = settings or {}
+    keys = ["account", "invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics"]
+    removed = set(settings.get("removed_menu_items") or [])
+    keys = [key for key in keys if key not in removed]
+    labels = [child_menu_label(settings, key) for key in keys]
+    rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
+    return ReplyKeyboardMarkup(rows or [["Menu"]], resize_keyboard=True, is_persistent=True)
+
+
+def child_inline_menu_keyboard(settings=None):
+    settings = settings or {}
+    keys = ["invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics", "refresh"]
+    removed = set(settings.get("removed_inline_menu_items") or [])
+    keys = [key for key in keys if key not in removed]
+    rows = []
+    for i in range(0, len(keys), 2):
+        rows.append([
+            InlineKeyboardButton(child_menu_label(settings, key), callback_data=f"user:menu:{key}")
+            for key in keys[i:i + 2]
+        ])
+    return InlineKeyboardMarkup(rows or [[InlineKeyboardButton("🔄 Refresh", callback_data="user:menu:refresh")]])
 
 
 def child_account_summary(record_id, uid, telegram_user):
@@ -1354,12 +1375,15 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
         created = created.astimezone(timezone(timedelta(hours=1)))
     settings = child_settings(withdrawal.bot_id)
     page = max(0,min(2,int(settings.get("withdrawal_format_"+status,0) or 0)))
+    watermark = "" if settings.get("payment_watermark_removed") else str(
+        settings.get("payment_watermark_username") or "@Bot_worldx_bot"
+    )
     return WITHDRAWAL_FORMATS[status][page].format(
         name=user.first_name or "User", user_id=user.telegram_id,
         amount=child_money(withdrawal.amount), fee=child_money(withdrawal.fee),
         net_amount=child_money(withdrawal.net_amount), wallet=withdrawal.account,
         date=created.strftime("%d %B %Y, %I:%M %p") if created else "Not available",
-        created_by="@Bot_worldx_bot",
+        created_by=watermark,
         transaction_id=f"WD-{withdrawal.id}", reason=reason)
 
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided"):
@@ -1493,6 +1517,7 @@ ADMIN_PERMISSION_LABELS = [
     ("task_settings", "📋 Task Settings"),
     ("balance_settings", "💰 Balance Settings"),
     ("withdrawal_settings", "💳 Withdrawal Settings"),
+    ("configuration", "⚙️ Configuration"),
     ("channel_force", "➕ Add / Remove Force Join Channels"),
     ("channel_normal", "➕ Add / Remove Normal Channels"),
     ("channel_payment", "➕ Add / Remove Payment Channel"),
@@ -1504,12 +1529,16 @@ CHANNEL_PERMISSION_KEYS = {"channel_force","channel_normal","channel_payment","c
 def child_admin_permission_for_callback(data):
     if data == "user:admin_home":
         return "__any__"
+    if data.startswith(("user:admin_config", "user:config:")):
+        return "configuration"
     if data.startswith("user:admin_broadcast"):
         return "broadcast"
     if data.startswith(("user:admin_earnings", "user:earning:")):
         return "earning_settings"
     if data.startswith("user:admin_font"):
         return "font_settings"
+    if data.startswith("user:admin_config") or data.startswith("user:config:"):
+        return "configuration"
     if data.startswith(("user:admin_tasks", "user:taskadmin:", "user:taskstatus", "user:taskreview:")):
         return "task_settings"
     if data.startswith(("user:admin_balance", "user:balance:")):
@@ -1541,6 +1570,7 @@ def child_admin_permission_for_state(state):
         if "payment" in state: return "channel_payment"
         if "whatsapp" in state: return "channel_whatsapp"
     if state.startswith(("withdrawal_",)): return "withdrawal_settings"
+    if state.startswith(("config_",)): return "configuration"
     if state.startswith(("balance_",)): return "balance_settings"
     if state.startswith(("task_",)): return "task_settings"
     return None
@@ -1582,6 +1612,7 @@ def child_admin_panel_keyboard(context, telegram_id):
     if owner or permissions.get("task_settings"): controls.append(InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"))
     if owner or permissions.get("balance_settings"): controls.append(InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance"))
     if owner or permissions.get("withdrawal_settings"): controls.append(InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal"))
+    if owner or permissions.get("configuration"): controls.append(InlineKeyboardButton("⚙️ Configuration", callback_data="user:admin_config"))
     rows = [controls[i:i + 2] for i in range(0, len(controls), 2)]
     if owner:
         rows.append([InlineKeyboardButton("👥 Admin Management", callback_data="user:admin_manage:open")])
@@ -2565,6 +2596,129 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
             reply_markup=child_admin_panel_keyboard(context, uid)
         )
+        return
+
+    if data == "user:admin_config":
+        if uid != child_admin_id(context):
+            await q.answer("Configuration is available to the bot owner only.", show_alert=True)
+            return
+        with flask_app.app_context():
+            owner = User.query.filter_by(telegram_id=uid).first()
+            premium = bool(owner and owner.is_premium)
+        if not premium:
+            await q.answer("Configuration is available to Premium users only.", show_alert=True)
+            return
+        await q.message.reply_text(
+            "⚙️ CONFIGURATION\n\nWhat would you like to configure?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🏠 Main Menu", callback_data="user:config:menu:root")],
+                [InlineKeyboardButton("💳 Payment Watermark", callback_data="user:config:watermark")],
+                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+            ])
+        )
+        return
+
+    if data == "user:config:menu:root":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can configure the menu.", show_alert=True); return
+        await q.message.reply_text(
+            "🏠 MAIN MENU CONFIGURATION\n\nChoose which menu to configure.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("Keypad Main Menu", callback_data="user:config:menu:keypad"),
+                 InlineKeyboardButton("Inline Main Menu", callback_data="user:config:menu:inline")],
+                [InlineKeyboardButton("⬅️ Configuration", callback_data="user:admin_config")]
+            ])
+        )
+        return
+
+    if data in ("user:config:menu:keypad", "user:config:menu:inline"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can configure the menu.", show_alert=True); return
+        kind = data.rsplit(":", 1)[1]
+        keys = ["account", "invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics"] if kind == "keypad" else ["invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics", "refresh"]
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+        removed = set(settings.get("removed_menu_items" if kind == "keypad" else "removed_inline_menu_items") or [])
+        rows = [[InlineKeyboardButton(child_menu_label(settings, key), callback_data=f"user:config:item:{kind}:{key}")] for key in keys]
+        rows.append([InlineKeyboardButton("⬅️ Main Menu Configuration", callback_data="user:config:menu:root")])
+        await q.message.reply_text(
+            ("KEYPAD" if kind == "keypad" else "INLINE") + " MAIN MENU\n\nChoose an item to rename or remove.",
+            reply_markup=InlineKeyboardMarkup(rows)
+        )
+        return
+
+    if data.startswith("user:config:item:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can configure the menu.", show_alert=True); return
+        _, _, _, kind, key = data.split(":", 4)
+        if key not in CHILD_MENU_ITEMS or kind not in ("keypad", "inline"):
+            await q.answer("Invalid menu item.", show_alert=True); return
+        await q.message.reply_text(
+            f"⚙️ {child_menu_label(child_settings(record_id), key)}\n\nWhat would you like to do?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✏️ Rename", callback_data=f"user:config:rename:{kind}:{key}"),
+                 InlineKeyboardButton("🗑 Remove", callback_data=f"user:config:remove:{kind}:{key}")],
+                [InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:menu:{kind}")]
+            ])
+        )
+        return
+
+    if data.startswith("user:config:rename:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can rename menu items.", show_alert=True); return
+        _, _, _, kind, key = data.split(":", 4)
+        if key not in CHILD_MENU_ITEMS or kind not in ("keypad", "inline"): return
+        context.user_data["child_state"] = f"config_rename:{kind}:{key}"
+        await q.message.reply_text(
+            "✏️ RENAME MENU ITEM\n\nEnter the new name (maximum 48 characters).",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:item:{kind}:{key}")]])
+        )
+        return
+
+    if data.startswith("user:config:remove:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can remove menu items.", show_alert=True); return
+        _, _, _, kind, key = data.split(":", 4)
+        field = "removed_menu_items" if kind == "keypad" else "removed_inline_menu_items"
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
+            settings = dict(config.settings or {}); removed = set(settings.get(field) or []); removed.add(key)
+            settings[field] = sorted(removed); config.settings = settings; db.session.commit()
+        await q.message.reply_text("✅ Menu item removed.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back to Menu Items", callback_data=f"user:config:menu:{kind}")]]))
+        return
+
+    if data == "user:config:watermark":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can change the payment watermark.", show_alert=True); return
+        with flask_app.app_context(): settings = child_settings(record_id)
+        current = "Removed" if settings.get("payment_watermark_removed") else str(settings.get("payment_watermark_username") or "@Bot_worldx_bot")
+        await q.message.reply_text(
+            f"💳 PAYMENT WATERMARK\n\nCurrent watermark: {current}",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✏️ Set Created By Username", callback_data="user:config:watermark:set")],
+                [InlineKeyboardButton("🗑 Remove Payment Watermark", callback_data="user:config:watermark:remove")],
+                [InlineKeyboardButton("⬅️ Configuration", callback_data="user:admin_config")]
+            ])
+        )
+        return
+
+    if data == "user:config:watermark:set":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can change the payment watermark.", show_alert=True); return
+        context.user_data["child_state"] = "config_watermark_username"
+        await q.message.reply_text("Enter the username to show after Created By (for example @YourBotUsername).")
+        return
+
+    if data == "user:config:watermark:remove":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can change the payment watermark.", show_alert=True); return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
+            settings = dict(config.settings or {}); settings["payment_watermark_removed"] = True
+            settings.pop("payment_watermark_username", None); config.settings = settings; db.session.commit()
+        await q.message.reply_text("✅ Payment watermark removed. The Created By line will no longer appear.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Payment Watermark", callback_data="user:config:watermark")]]))
         return
 
     if data == "user:admin_font":
@@ -3668,11 +3822,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not state:
         with flask_app.app_context():
-            current_style = child_settings(record_id).get("menu_style", "keypad")
-        if current_style == "inline" and text in {
-            "👤 Account", "👥 Invite", "📋 Tasks", "🎁 Bonus",
-            "🎟 Gift Code", "💸 Withdraw", "💬 Support", "📊 Statistics"
-        }:
+            menu_settings = child_settings(record_id)
+            current_style = menu_settings.get("menu_style", "keypad")
+        if current_style == "inline":
             return
 
     if (uid == owner_id or (state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)))) and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
@@ -3684,6 +3836,40 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Action cancelled. Returning to the user menu.",
             reply_markup=child_user_keyboard()
         )
+        return
+
+    if state and state.startswith("config_rename:"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None); return
+        _, kind, key = state.split(":", 2)
+        if kind not in ("keypad", "inline") or key not in CHILD_MENU_ITEMS or not text or len(text) > 48:
+            await update.effective_message.reply_text("Enter a menu name between 1 and 48 characters."); return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
+            settings = dict(config.settings or {}); labels = dict(settings.get("menu_labels") or {}); labels[key] = text
+            settings["menu_labels"] = labels
+            removed_key = "removed_menu_items" if kind == "keypad" else "removed_inline_menu_items"
+            removed = set(settings.get(removed_key) or []); removed.discard(key); settings[removed_key] = sorted(removed)
+            config.settings = settings; db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text("✅ Main menu item renamed.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Main Menu Configuration", callback_data="user:config:menu:" + kind)]]))
+        return
+
+    if state == "config_watermark_username":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None); return
+        username = text.strip()
+        if not re.fullmatch(r"@?[A-Za-z0-9_]{5,32}", username):
+            await update.effective_message.reply_text("Enter a valid Telegram username, with or without @."); return
+        username = "@" + username.lstrip("@")
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
+            settings = dict(config.settings or {}); settings["payment_watermark_username"] = username
+            settings["payment_watermark_removed"] = False; config.settings = settings; db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text(f"✅ Payment watermark set to {username}.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Payment Watermark", callback_data="user:config:watermark")]]))
         return
 
     if state == "admin_add_id":
