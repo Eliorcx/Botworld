@@ -1253,6 +1253,83 @@ async def show_child_earning_settings(message, record_id):
         values = child_settings(record_id)
     await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
 
+
+WITHDRAWAL_FORMATS = {
+"pending": [
+"⏳ WITHDRAWAL REQUEST\n\nUSER DETAILS\n\n👤 User: {name}\n\n🆔 User ID: {user_id}\n\nWITHDRAWAL DETAILS\n\n💰 Amount: {amount}\n\n💳 Processing Fee: {fee}\n\n💵 Net Amount: {net_amount}\n\n🏦 Wallet: {wallet}\n\n📅 Date: {date}\n\n👨‍💻 Created By: {created_by}\n\n⏳ PENDING",
+"📋 WITHDRAWAL TRANSACTION\n\nTransaction ID: {transaction_id}\n\nAccount Name: {name}\n\nTelegram ID: {user_id}\n\nRequested Amount: {amount}\n\nWithdrawal Fee: {fee}\n\nAmount to Receive: {net_amount}\n\nPayment Address: {wallet}\n\nRequest Date: {date}\n\nCreated By: {created_by}\n\n⏳ PENDING APPROVAL",
+"💸 WITHDRAWAL NOTIFICATION\n\nHello {name},\n\nYour withdrawal request has been received.\n\nUser ID: {user_id}\n\nAmount: {amount}\n\nFee: {fee}\n\nYou Will Receive: {net_amount}\n\nWallet: {wallet}\n\nDate: {date}\n\nCreated By: {created_by}\n\n⏳ PROCESSING"],
+"paid": [
+"✅ WITHDRAWAL PAID SUCCESSFULLY\n\nUSER DETAILS\n\nUser: {name}\n\nUser ID: {user_id}\n\nPAYMENT DETAILS\n\nAmount: {amount}\n\nFee: {fee}\n\nNet Amount Paid: {net_amount}\n\nWallet: {wallet}\n\nTransaction ID: {transaction_id}\n\nDate: {date}\n\nCreated By: {created_by}\n\n✅ PAID",
+"🎉 PAYMENT CONFIRMATION\n\nDear {name},\n\nYour withdrawal has been successfully processed.\n\nRequested Amount: {amount}\n\nProcessing Fee: {fee}\n\nAmount Received: {net_amount}\n\nPayment Wallet: {wallet}\n\nTransaction Reference: {transaction_id}\n\nDate: {date}\n\nCreated By: {created_by}\n\n✅ PAYMENT COMPLETED",
+"💰 WITHDRAWAL SUCCESSFUL\n\nACCOUNT INFORMATION\n\nName: {name}\n\nTelegram ID: {user_id}\n\nPAYMENT INFORMATION\n\nWithdrawal: {amount}\n\nCharges: {fee}\n\nPaid: {net_amount}\n\nDestination: {wallet}\n\nPayment Date: {date}\n\nCreated By: {created_by}\n\n✅ SUCCESSFUL"],
+"rejected": [
+"❌ WITHDRAWAL REJECTED\n\nUSER DETAILS\n\nUser: {name}\n\nUser ID: {user_id}\n\nRequested Amount: {amount}\n\nFee: {fee}\n\nWallet: {wallet}\n\nRejection Reason: {reason}\n\nDate: {date}\n\nCreated By: {created_by}\n\n❌ REJECTED",
+"⚠️ WITHDRAWAL DECLINED\n\nHello {name},\n\nUnfortunately, your withdrawal request could not be approved.\n\nAccount ID: {user_id}\n\nWithdrawal Amount: {amount}\n\nDestination Wallet: {wallet}\n\nReason: {reason}\n\nRequest Date: {date}\n\nCreated By: {created_by}\n\n❌ DECLINED",
+"🚫 WITHDRAWAL UNSUCCESSFUL\n\nUSER DETAILS\n\nName: {name}\n\nTelegram ID: {user_id}\n\nREQUEST DETAILS\n\nAmount Requested: {amount}\n\nProcessing Fee: {fee}\n\nWallet: {wallet}\n\nRejection Details: {reason}\n\nDate: {date}\n\nCreated By: {created_by}\n\n🚫 UNSUCCESSFUL"]
+}
+
+def withdrawal_settings_keyboard(settings, premium):
+    approval = bool(settings.get("approve_withdrawals"))
+    rows = [
+        [InlineKeyboardButton("🖼 Set Withdrawal Photo", callback_data="user:wd:photo:set"),
+         InlineKeyboardButton("🗑 Remove Withdrawal Photo", callback_data="user:wd:photo:remove")],
+        [InlineKeyboardButton("📝 Set Withdrawal Format", callback_data="user:wd:format")],
+    ]
+    if premium:
+        rows.append([InlineKeyboardButton("🔴 Turn Off Approve Withdrawals" if approval else "🟢 Turn On Approve Withdrawals",
+                                          callback_data="user:wd:approval:" + ("off" if approval else "on"))])
+    rows += [
+        [InlineKeyboardButton("📅 Set Daily Withdrawal Limit", callback_data="user:wd:limits")],
+        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+    ]
+    return InlineKeyboardMarkup(rows)
+
+async def show_withdrawal_settings(message, context):
+    rid = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        settings = child_settings(rid)
+        owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
+        premium = bool(owner and owner.is_premium)
+    await message.reply_text(
+        "💳 WITHDRAWAL SETTINGS\n\n"
+        f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
+        f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') else 'Not set'}\n"
+        f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') or 'Not set'}",
+        reply_markup=withdrawal_settings_keyboard(settings, premium))
+
+def withdrawal_format_text(status, page, context):
+    sample = {"name":"John Doe","user_id":"123456789","amount":"₦5,000.00","fee":"₦100.00",
+      "net_amount":"₦4,900.00","wallet":"Bank Name, Account Number","date":"01 January 2027",
+      "created_by":context.application.bot_data.get("botworld_name","Created Bot"),
+      "transaction_id":"WD-10001","reason":"Invalid payment details"}
+    return WITHDRAWAL_FORMATS[status][page].format(**sample)
+
+def withdrawal_status_text(status, withdrawal, user, context, reason="Not provided"):
+    created = withdrawal.created_at
+    if created and created.tzinfo:
+        created = created.astimezone(timezone(timedelta(hours=1)))
+    settings = child_settings(withdrawal.bot_id)
+    page = max(0,min(2,int(settings.get("withdrawal_format_"+status,0) or 0)))
+    return WITHDRAWAL_FORMATS[status][page].format(
+        name=user.first_name or "User", user_id=user.telegram_id,
+        amount=child_money(withdrawal.amount), fee=child_money(withdrawal.fee),
+        net_amount=child_money(withdrawal.net_amount), wallet=withdrawal.account,
+        date=created.strftime("%d %B %Y, %I:%M %p") if created else "Not available",
+        created_by=context.application.bot_data.get("botworld_name","Created Bot"),
+        transaction_id=f"WD-{withdrawal.id}", reason=reason)
+
+async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided"):
+    rid=int(context.application.bot_data.get("botworld_record_id",0))
+    with flask_app.app_context():
+        photo=child_settings(rid).get("withdrawal_photo_"+status)
+        caption=withdrawal_status_text(status,withdrawal,user,context,reason)
+    if photo:
+        await bot.send_photo(chat_id=chat_id,photo=photo,caption=caption)
+    else:
+        await bot.send_message(chat_id=chat_id,text=caption)
+
+
 def child_all_tasks(settings):
     return list(settings.get("tasks", []) or []) + list(settings.get("auto_approve_tasks", []) or [])
 
@@ -1862,6 +1939,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
              InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
             [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
             [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
+            [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
         ])
     )
 
@@ -1920,6 +1998,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                  InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
                 [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"),
                  InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")],
+                [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
                 ])
         )
         return
@@ -2072,6 +2151,152 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ Gift code deleted." if removed else "This gift code was not found in this bot.")
             await show_child_gift_codes(q.message, record_id, 0)
             return
+        return
+
+    if data == "user:admin_withdrawal":
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage withdrawal settings.", show_alert=True)
+            return
+        context.user_data.pop("child_state", None)
+        await show_withdrawal_settings(q.message, context)
+        return
+
+    if data.startswith("user:wd:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage withdrawal settings.", show_alert=True)
+            return
+        parts=data.split(":")
+        action=parts[2] if len(parts)>2 else ""
+        option=parts[3] if len(parts)>3 else ""
+        with flask_app.app_context():
+            owner=User.query.filter_by(telegram_id=uid).first()
+            premium=bool(owner and owner.is_premium)
+            settings=child_settings(record_id)
+        if action=="photo" and option=="set":
+            if premium:
+                await q.message.reply_text("Which withdrawal photo would you like to set?",reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Pending Withdrawal Photo",callback_data="user:wd:photo:pending")],
+                    [InlineKeyboardButton("Paid Withdrawal Photo",callback_data="user:wd:photo:paid")],
+                    [InlineKeyboardButton("Rejected Withdrawal Photo",callback_data="user:wd:photo:rejected")]]))
+            else:
+                context.user_data["child_state"]="withdrawal_photo_pending"
+                await q.message.reply_text("Send the withdrawal photo.")
+            return
+        if action=="photo" and option=="remove":
+            if premium:
+                await q.message.reply_text("Which withdrawal photo would you like to remove?",reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Pending Photo",callback_data="user:wd:photo:remove_pending")],
+                    [InlineKeyboardButton("Paid Photo",callback_data="user:wd:photo:remove_paid")],
+                    [InlineKeyboardButton("Rejected Photo",callback_data="user:wd:photo:remove_rejected")]]))
+            else:
+                with flask_app.app_context():
+                    config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+                    values=dict(config.settings or {}) if config else {}
+                    values.pop("withdrawal_photo_pending",None)
+                    if config: config.settings=values; db.session.commit()
+                await q.message.reply_text("✅ Pending withdrawal photo removed.")
+                await show_withdrawal_settings(q.message,context)
+            return
+        if action=="photo" and option in ("pending","paid","rejected"):
+            if option!="pending" and not premium:
+                await q.answer("Paid and Rejected photos are Premium features.",show_alert=True); return
+            context.user_data["child_state"]="withdrawal_photo_"+option
+            await q.message.reply_text("Send the "+option.title()+" withdrawal photo.")
+            return
+        if action=="photo" and option.startswith("remove_"):
+            status=option[7:]
+            if status not in ("pending","paid","rejected") or (status!="pending" and not premium): return
+            with flask_app.app_context():
+                config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+                values=dict(config.settings or {}) if config else {}
+                values.pop("withdrawal_photo_"+status,None)
+                if config: config.settings=values; db.session.commit()
+            await q.message.reply_text("✅ "+status.title()+" withdrawal photo removed.")
+            await show_withdrawal_settings(q.message,context); return
+        if action=="format":
+            rows=[[InlineKeyboardButton("⏳ Pending Withdrawal Format",callback_data="user:wd:status:pending")]]
+            if premium:
+                rows += [[InlineKeyboardButton("✅ Paid Withdrawal Format",callback_data="user:wd:status:paid")],
+                         [InlineKeyboardButton("❌ Rejected Withdrawal Format",callback_data="user:wd:status:rejected")]]
+            rows.append([InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")])
+            await q.message.reply_text("Which withdrawal status format would you like to set?",reply_markup=InlineKeyboardMarkup(rows)); return
+        if action=="status" and option in ("pending","paid","rejected"):
+            if option!="pending" and not premium:
+                await q.answer("Paid and Rejected formats are Premium features.",show_alert=True); return
+            await q.message.reply_text(option.title()+" Withdrawal Format\n\n"+withdrawal_format_text(option,0,context)+"\n\nFormat 1 of 3",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("CHOOSE",callback_data=f"user:wd:choose:{option}:0")],
+                    [InlineKeyboardButton("NEXT",callback_data=f"user:wd:page:{option}:1")]])); return
+        if action=="page" and len(parts)==5 and parts[3] in ("pending","paid","rejected") and parts[4].isdigit():
+            status,page=parts[3],int(parts[4])
+            if status!="pending" and not premium: return
+            page=max(0,min(2,page))
+            rows=[[InlineKeyboardButton("CHOOSE",callback_data=f"user:wd:choose:{status}:{page}")]]
+            nav=[]
+            if page: nav.append(InlineKeyboardButton("PREVIOUS",callback_data=f"user:wd:page:{status}:{page-1}"))
+            if page<2: nav.append(InlineKeyboardButton("NEXT",callback_data=f"user:wd:page:{status}:{page+1}"))
+            if nav: rows.append(nav)
+            await q.message.edit_text(status.title()+" Withdrawal Format\n\n"+withdrawal_format_text(status,page,context)+f"\n\nFormat {page+1} of 3",reply_markup=InlineKeyboardMarkup(rows)); return
+        if action=="choose" and len(parts)==5 and parts[3] in ("pending","paid","rejected") and parts[4].isdigit():
+            status,page=parts[3],int(parts[4])
+            if status!="pending" and not premium: return
+            if not 0<=page<=2: return
+            with flask_app.app_context():
+                config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
+                values=dict(config.settings or {}); values["withdrawal_format_"+status]=page
+                config.settings=values; db.session.commit()
+            await q.message.edit_text("✅ "+status.title()+" Withdrawal Format "+str(page+1)+" selected.")
+            await show_withdrawal_settings(q.message,context); return
+        if action=="approval" and option in ("on","off"):
+            if not premium:
+                await q.answer("Approve Withdrawals is a Premium feature.",show_alert=True); return
+            with flask_app.app_context():
+                config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
+                values=dict(config.settings or {}); values["approve_withdrawals"]=option=="on"
+                config.settings=values; db.session.commit()
+            await q.message.reply_text("✅ Approve Withdrawals turned "+("ON" if option=="on" else "OFF")+".")
+            await show_withdrawal_settings(q.message,context); return
+        if action=="limits":
+            await q.message.reply_text("What would you like to set?",reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("Daily Withdrawal Amount Limit",callback_data="user:wd:limit:amount")],
+                [InlineKeyboardButton("Daily Withdrawal Count Limit",callback_data="user:wd:limit:count")],
+                [InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")]])); return
+        if action=="limit" and option in ("amount","count"):
+            context.user_data["child_state"]="withdrawal_daily_limit_"+option
+            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Zero is not allowed."); return
+        return
+
+    if data.startswith("user:withdrawreview:"):
+        if uid!=child_admin_id(context): return
+        parts=data.split(":")
+        if len(parts)!=4 or not parts[2].isdigit() or parts[3] not in ("approve","decline"): return
+        wid,decision=int(parts[2]),parts[3]
+        with flask_app.app_context():
+            row=db.session.get(BotWithdrawal,wid)
+            if not row or row.bot_id!=record_id or row.status!="pending": row=None
+            if row:
+                user=db.session.get(BotUser,row.bot_user_id)
+                target_id=int(user.telegram_id) if user else None
+                if decision=="approve":
+                    channel=child_settings(record_id).get("payment_channel")
+                    row.status="paid"
+                else:
+                    channel=None; row.status="rejected"
+                    if user: user.balance=(user.balance or 0)+row.amount
+                db.session.commit()
+        if not row:
+            await q.message.reply_text("This withdrawal has already been handled."); return
+        if decision=="approve":
+            destination=int(channel["chat_id"]) if isinstance(channel,dict) and channel.get("chat_id") else (target_id or uid)
+            await send_withdrawal_status(context.bot,destination,"paid",row,user,context)
+            if target_id and destination!=target_id:
+                await context.bot.send_message(target_id,"✅ Your withdrawal has been approved and sent for payment.")
+            await q.edit_message_text("✅ Withdrawal approved.")
+        else:
+            await send_withdrawal_status(context.bot,target_id or uid,"rejected",row,user,context,"Declined by the bot owner")
+            await q.edit_message_text("❌ Withdrawal declined. The amount was returned to the user's balance.")
         return
 
     if data == "user:admin_balance":
@@ -2610,10 +2835,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data in ("user:withdraw:new", "user:withdraw:saved"):
-        with flask_app.app_context():
-            if not child_settings(record_id).get("payment_channel"):
-                await q.message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.")
-                return
     if data == "user:withdraw:new":
         context.user_data["child_state"] = "withdraw_account"
         context.user_data.pop("withdraw_account", None)
@@ -2647,11 +2868,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["child_state"] = "withdraw_amount"
         await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
         return
-    if data == "user:withdraw:confirm":
-        with flask_app.app_context():
-            if not child_settings(record_id).get("payment_channel"):
-                await q.message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.")
-                return
     if data in ("user:withdraw:confirm", "user:withdraw:decline"):
         preview = context.user_data.pop("withdraw_preview", None)
         if data.endswith(":decline"):
@@ -2667,34 +2883,40 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not user or float(user.balance or 0) < preview["amount"]:
                 await q.message.reply_text("Insufficient available balance.")
                 return
-            request_row = BotWithdrawal(
-                bot_id=record_id, bot_user_id=user.id, amount=preview["amount"],
-                fee=preview["fee"], net_amount=preview["net"],
-                account=preview["account"], status="pending"
-            )
-            user.balance = float(user.balance or 0) - preview["amount"]
-            db.session.add(request_row)
-            db.session.commit()
-            request_id = request_row.id
+            settings=child_settings(record_id)
+            payment_channel=settings.get("payment_channel")
+            needs_approval=bool(settings.get("approve_withdrawals")) or not payment_channel
+            request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
+                fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
+                status="pending" if needs_approval else "paid")
+            user.balance=float(user.balance or 0)-preview["amount"]
+            db.session.add(request_row); db.session.commit()
+            request_id=request_row.id
+            created_withdrawal=request_row; created_user=user
+            payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
         context.user_data.pop("child_state", None)
         context.user_data.pop("withdraw_account", None)
         await q.edit_message_text(
-            "✅ Withdrawal placed successfully.\n\n"
-            f"Amount: {child_money(preview['amount'])}\n"
-            f"Fee: {child_money(preview['fee'])}\n"
-            f"Amount to receive: {child_money(preview['net'])}\n"
-            f"Account: {preview['account']}\n\nStatus: Pending admin review."
+            "✅ Withdrawal request submitted.\n\n"
+            f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
+            f"Amount to receive: {child_money(preview['net'])}\nAccount: {preview['account']}\n\n"
+            + ("Status: Pending owner approval." if needs_approval else "Status: Sent to the Payment Channel.")
         )
         try:
-            await context.bot.send_message(
-                child_admin_id(context),
-                f"💸 New withdrawal request for @{context.application.bot.username}\n"
-                f"User: {q.from_user.full_name} ({uid})\n"
-                f"Amount: {child_money(preview['amount'])}\n"
-                f"Account: {preview['account']}\nRequest ID: {request_id}"
-            )
+            if needs_approval:
+                owner_text=(f"💸 WITHDRAWAL APPROVAL REQUEST\n\nUser: {q.from_user.full_name}\nUser ID: {uid}\n"
+                    f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
+                    f"Net Amount: {child_money(preview['net'])}\nWallet: {preview['account']}\nRequest ID: {request_id}")
+                await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("✅ Approve",callback_data=f"user:withdrawreview:{request_id}:approve"),
+                    InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]]))
+                if not payment_destination:
+                    await send_withdrawal_status(context.bot,child_admin_id(context),"pending",created_withdrawal,created_user,context)
+            elif payment_destination:
+                await send_withdrawal_status(context.bot,payment_destination,"paid",created_withdrawal,created_user,context)
+                await send_withdrawal_status(context.bot,uid,"paid",created_withdrawal,created_user,context)
         except Exception:
-            log.exception("Could not notify created-bot owner of withdrawal")
+            log.exception("Could not route created-bot withdrawal notification")
         return
 
     if data.startswith("user:task:"):
@@ -3275,6 +3497,44 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data.pop("withdraw_account", None)
     state = context.user_data.get("child_state")
 
+    if state and state.startswith("withdrawal_photo_"):
+        if uid!=owner_id: context.user_data.pop("child_state",None); return
+        if not update.effective_message.photo:
+            await update.effective_message.reply_text("Please send a photo image."); return
+        status=state.replace("withdrawal_photo_","")
+        if status not in ("pending","paid","rejected"):
+            context.user_data.pop("child_state",None); return
+        with flask_app.app_context():
+            owner=User.query.filter_by(telegram_id=uid).first()
+            if status!="pending" and not (owner and owner.is_premium):
+                context.user_data.pop("child_state",None)
+                await update.effective_message.reply_text("Paid and Rejected photos are Premium features."); return
+            config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
+            values=dict(config.settings or {}); values["withdrawal_photo_"+status]=update.effective_message.photo[-1].file_id
+            config.settings=values; db.session.commit()
+        context.user_data.pop("child_state",None)
+        await update.effective_message.reply_text("✅ "+status.title()+" withdrawal photo saved.")
+        await show_withdrawal_settings(update.effective_message,context); return
+
+    if state and state.startswith("withdrawal_daily_limit_"):
+        if uid!=owner_id: context.user_data.pop("child_state",None); return
+        kind=state.rsplit("_",1)[1]
+        try:
+            value=float(text.replace(",","").replace("₦","").strip()) if kind=="amount" else int(text)
+            if value<=0 or value>=1000000000000: raise ValueError()
+        except (TypeError,ValueError):
+            await update.effective_message.reply_text("Enter a valid limit greater than zero. Zero is not allowed."); return
+        with flask_app.app_context():
+            config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
+            values=dict(config.settings or {})
+            values["daily_withdrawal_amount_limit" if kind=="amount" else "daily_withdrawal_count_limit"]=value
+            config.settings=values; db.session.commit()
+        context.user_data.pop("child_state",None)
+        await update.effective_message.reply_text("✅ Daily withdrawal limit saved.")
+        await show_withdrawal_settings(update.effective_message,context); return
+
     if state == "withdraw_account":
         with flask_app.app_context():
             if not child_settings(record_id).get("payment_channel"):
@@ -3337,6 +3597,17 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if amount > balance:
             await update.effective_message.reply_text(f"Insufficient balance. Available: {child_money(balance)}.")
             return
+        with flask_app.app_context():
+            daily_amount_limit=child_settings(record_id).get("daily_withdrawal_amount_limit")
+            daily_count_limit=child_settings(record_id).get("daily_withdrawal_count_limit")
+            daily_rows=BotWithdrawal.query.filter(
+                BotWithdrawal.bot_id==record_id, BotWithdrawal.bot_user_id==user.id,
+                db.func.date(BotWithdrawal.created_at)==utcnow().date()).all()
+            daily_total=sum(float(item.amount or 0) for item in daily_rows)
+        if daily_count_limit and len(daily_rows)>=int(daily_count_limit):
+            await update.effective_message.reply_text("You have reached your daily withdrawal count limit."); return
+        if daily_amount_limit and daily_total+amount>float(daily_amount_limit):
+            await update.effective_message.reply_text(f"Daily withdrawal amount limit: {child_money(daily_amount_limit)}. Already requested today: {child_money(daily_total)}."); return
         account = context.user_data.get("withdraw_account")
         if not account:
             context.user_data["child_state"] = "withdraw_account"
@@ -3524,9 +3795,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Approved Tasks: {approved_tasks} out of {required_tasks}\n\n"
                 "Complete and get approval for the required tasks before requesting a withdrawal.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📋 View Tasks", callback_data="user:menu:tasks")]]))
-            return
-        if not payment_channel:
-            await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
             return
         if saved:
             await update.effective_message.reply_text(
