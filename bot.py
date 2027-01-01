@@ -2399,16 +2399,6 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         owner_can_restore = bool(owner and owner.is_premium and lifecycle.get("expired")
                                  and lifecycle.get("created_with_premium") and lifecycle.get("configured_before_expiry")
                                  and isinstance(lifecycle.get("backup"), dict))
-    if lifecycle.get("expired"):
-        if telegram_user.id == child_admin_id(context) and owner_can_restore:
-            await update.effective_message.reply_text(
-                PREMIUM_EXPIRED_NOTICE,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")]])
-            )
-        else:
-            await update.effective_message.reply_text(PREMIUM_EXPIRED_NOTICE)
-        return
-
     # /start is only the channel-list entry point for every user,
     # including returning users and the bot owner. It never opens the menu.
     with flask_app.app_context():
@@ -2470,11 +2460,6 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if runtime_settings.get("bot_active", True) is False:
             await query.message.reply_text("This bot is currently stopped by its owner.")
             return
-    with flask_app.app_context():
-        lifecycle = premium_lifecycle_for_bot(record_id)
-    if lifecycle.get("expired") and query.from_user.id != child_admin_id(context):
-        await query.message.reply_text(PREMIUM_EXPIRED_NOTICE)
-        return
     if (query.data or "").startswith("join:verified:"):
         ticket = (query.data or "").split(":", 2)[2]
         ticket_hash = hashlib.sha256(ticket.encode()).hexdigest()
@@ -2855,12 +2840,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     reply_markup=child_admin_panel_keyboard(context, uid)
                 )
             return
-
-    with flask_app.app_context():
-        lifecycle_now = premium_lifecycle_for_bot(record_id)
-    if lifecycle_now.get("expired") and uid != child_admin_id(context):
-        await q.message.reply_text(PREMIUM_EXPIRED_NOTICE)
-        return
 
     if data.startswith("user:") and await child_security_gate(update, context):
         return
@@ -4435,12 +4414,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 break
     if uid != owner_id and state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
         await child_admin_log(context, uid, "Submitted " + state.replace("_", " ").replace(":", " ").title())
-
-    with flask_app.app_context():
-        lifecycle_now = premium_lifecycle_for_bot(record_id)
-    if lifecycle_now.get("expired") and uid != owner_id:
-        await update.effective_message.reply_text(PREMIUM_EXPIRED_NOTICE)
-        return
 
     if await child_security_gate(update, context):
         return
