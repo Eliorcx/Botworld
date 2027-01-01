@@ -1312,19 +1312,27 @@ def child_admin_id(context):
     return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
 
 
-async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", record_id=None, telegram_user=None):
+async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", record_id=None, telegram_user=None, context=None):
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
     if record_id is not None and telegram_user is not None:
         with flask_app.app_context():
             menu_style = child_settings(record_id).get("menu_style", "keypad")
         if menu_style == "inline":
             account = child_account_summary(record_id, telegram_user.id, telegram_user)
-            await message.reply_text(
+            sent = await message.reply_text(
                 f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}\n\n{account}",
                 reply_markup=child_inline_menu_keyboard()
             )
+            if context is not None:
+                context.user_data["child_main_menu_message_id"] = sent.message_id
             return
-    await message.reply_text(f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}", reply_markup=child_user_keyboard())
+    sent = await message.reply_text(
+        f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
+        reply_markup=child_user_keyboard()
+    )
+    if context is not None:
+        context.user_data.pop("child_main_menu_message_id", None)
+        context.user_data["child_main_menu_style"] = "keypad"
 
 
 async def verify_created_bot_member(user_details):
@@ -1667,7 +1675,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
             "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
             "This one-time notice will not appear again."
         )
-    await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice, record_id=record_id, telegram_user=telegram_user)
+    await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice, record_id=record_id, telegram_user=telegram_user, context=context)
 
 
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1853,7 +1861,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
+                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
+                 InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
                 ])
         )
         return
@@ -1888,17 +1897,48 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings["menu_style"] = style
             config.settings = settings
             db.session.commit()
-        await q.message.reply_text(
+        old_menu_id = context.user_data.get("child_main_menu_message_id")
+        if style == "keypad" and old_menu_id:
+            try:
+                await context.bot.delete_message(chat_id=q.message.chat_id, message_id=int(old_menu_id))
+            except Exception as exc:
+                log.debug("Could not clear previous inline menu: %s", str(exc)[:160])
+        confirmation = (
             f"✅ Main menu style set to {style.title()}.\n\n"
-            + ("Account details will appear inside the welcome message, and Refresh is available in the inline menu." if style == "inline" else "Account will appear as a separate keypad button."),
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🔤 Font Settings", callback_data="user:admin_font"),
-                 InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
-            ])
+            + ("Account details will appear inside the welcome message, and Refresh is available in the inline menu."
+               if style == "inline" else "Account will appear as a separate keypad button.")
         )
+        try:
+            await q.message.edit_text(confirmation)
+        except Exception:
+            await q.message.reply_text(confirmation)
+        if style == "inline":
+            # Remove the persistent reply keyboard immediately, then show the inline menu.
+            await q.message.reply_text("Switching to Inline menu…", reply_markup=ReplyKeyboardRemove())
+            account = child_account_summary(record_id, uid, q.from_user)
+            name = context.application.bot_data.get("botworld_name", "this bot")
+            menu_message = await q.message.reply_text(
+                f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}",
+                reply_markup=child_inline_menu_keyboard()
+            )
+            context.user_data["child_main_menu_message_id"] = menu_message.message_id
+            context.user_data["child_main_menu_style"] = "inline"
+        else:
+            context.user_data.pop("child_main_menu_message_id", None)
+            context.user_data["child_main_menu_style"] = "keypad"
+            name = context.application.bot_data.get("botworld_name", "this bot")
+            await q.message.reply_text(
+                f"👋 Welcome to {name}!\n\nSelect an option below.",
+                reply_markup=child_user_keyboard()
+            )
         return
 
     if data.startswith("user:menu:"):
+        with flask_app.app_context():
+            current_style = child_settings(record_id).get("menu_style", "keypad")
+        if current_style != "inline":
+            await q.answer("Inline menu is disabled. Use the keypad menu instead.", show_alert=True)
+            return
         action = data.rsplit(":", 1)[1]
         if action == "refresh":
             account = child_account_summary(record_id, uid, q.from_user)
@@ -2435,6 +2475,15 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if await child_security_gate(update, context):
         return
+
+    if not state:
+        with flask_app.app_context():
+            current_style = child_settings(record_id).get("menu_style", "keypad")
+        if current_style == "inline" and text in {
+            "👤 Account", "👥 Invite", "📋 Tasks", "🎁 Bonus",
+            "🎟 Gift Code", "💸 Withdraw", "💬 Support", "📊 Statistics"
+        }:
+            return
 
     if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
