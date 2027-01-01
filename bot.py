@@ -512,10 +512,22 @@ async def show_inbox_category(bot, chat_id, category):
             )
         return
     if pending:
-        # The global FIFO decides which category is next.
-        class _BotContext:
-            pass
-        await bot.send_message(chat_id, "📥 Checking the next message in the global inbox queue...")
+        # Keep one active item globally, while preserving FIFO order across
+        # appeals, support messages, and user responses.
+        with flask_app.app_context():
+            next_item = InboxMessage.query.filter_by(status="open").order_by(
+                InboxMessage.created_at.asc(), InboxMessage.id.asc()
+            ).first()
+            if next_item:
+                next_item.status = "active"
+                next_id = next_item.id
+                db.session.commit()
+            else:
+                next_id = None
+        if next_id:
+            await show_inbox_item(bot, chat_id, next_id)
+        else:
+            await bot.send_message(chat_id, "There are no pending messages in the queue.")
         return
     await bot.send_message(chat_id, f"✅ No pending {labels[category].lower()} messages.")
 
