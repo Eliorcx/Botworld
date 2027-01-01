@@ -684,25 +684,46 @@ async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("📥 BOT WORLD INBOX\n\nChoose a queue. Each message is handled one at a time.", reply_markup=keyboard)
 
 def botworld_support_answer(message):
-    """Rule-based BOT WORLD support knowledge. No external AI/API is used."""
+    """Local BOT WORLD support matcher; no external AI service or API key."""
     q = re.sub(r"[^a-z0-9@+]+", " ", (message or "").lower()).strip()
     if not q:
-        return None
-    if re.fullmatch(r"\d+\s*[+*/-]\s*\d+\s*[=?]?", q):
-        return "I’m sorry, I can’t help with that. I’m here to assist you with BOT WORLD."
+        return "Please type your BOT WORLD question so I can help."
+
+    # Friendly conversation should stay in the support chat, not reach the owner.
+    words = set(q.split())
+    if words.intersection({"hello", "hi", "hey", "hii", "heyy", "hola", "greetings"}):
+        return "Hello! 👋 Welcome to BOT WORLD Support. What would you like to know about BOT WORLD?"
+    if any(x in q for x in ("thank you", "thanks", "thank u", "thx", "appreciate it")):
+        return "You're welcome! 😊 I'm happy to help with BOT WORLD. Let me know if you have another question."
+    if any(x in q for x in ("good morning", "good afternoon", "good evening", "how are you", "what's up", "whats up")):
+        return "Hello! 😊 I'm here and ready to help with BOT WORLD. What would you like to know?"
+    if any(x in q for x in ("can you dm me", "dm me", "message me privately", "private message me")):
+        return "I can't start a private conversation, but you can ask your BOT WORLD questions right here in Support. 😊"
+
+    # Clearly unrelated questions are not forwarded to the owner.
+    if re.fullmatch(r"\d+\s*[+*/-]\s*\d+\s*[=?]?", q) or any(
+        phrase in q for phrase in (
+            "who is the strongest person", "weakest person in the world",
+            "weather today", "write me a poem", "solve this maths",
+            "what is the capital of", "tell me a joke"
+        )
+    ):
+        return "I'm sorry, I can't help with that. I'm here to assist you with BOT WORLD."
+
+    # Only matters needing the owner's authority are escalated.
     escalation_terms = (
-        "banned", "unban", "blocked my account", "account restricted",
+        "banned", "ban my", "unban", "blocked my account", "account restricted",
         "payment", "transfer", "receipt", "premium not", "premium didn't",
         "premium didnt", "i bought", "i purchased", "i paid", "payment made",
         "sent payment", "didn't reply", "did not reply", "no reply",
-        "not replied", "no response", "withdrawal failed",
-        "withdraw failed", "money missing", "wrong balance", "refund",
-        "not responding", "not working", "error", "bug", "failed",
-        "failure", "complaint", "please review"
+        "not replied", "no response", "withdrawal failed", "withdraw failed",
+        "money missing", "wrong balance", "refund", "hacked", "account stolen",
+        "please review", "admin review", "owner review"
     )
     if any(term in q for term in escalation_terms):
         return None
-    if any(x in q for x in ("premium", "upgrade", "subscription", "benefits")):
+
+    if any(x in q for x in ("premium", "upgrade", "subscription", "benefits", "should i buy", "don't purchase", "dont purchase")):
         return (
             "💎 BOT WORLD PREMIUM\n\n"
             "Premium unlocks expanded bot creation, removes the BOT WORLD watermark, "
@@ -710,8 +731,8 @@ def botworld_support_answer(message):
             "and unlocks Premium features such as Channel Security and Auto Approval. "
             "Premium owners can also remove the Developer Channel from their created "
             "bots' join requirements.\n\n"
-            "To purchase Premium, contact @Elior_plus. After payment, an admin must "
-            "review and activate your Premium."
+            "To purchase Premium, contact @Elior_plus. Payment confirmation and activation "
+            "are handled by the BOT WORLD admin."
         )
     if any(x in q for x in ("create bot", "make a bot", "connect bot", "new bot", "botfather", "add my bot")):
         return (
@@ -735,8 +756,7 @@ def botworld_support_answer(message):
             "💸 WITHDRAWALS\n\nWithdrawals are configured inside each created bot's "
             "admin settings. When Auto Approval is off, requests go to the configured "
             "Payment Channel as PENDING. When Premium Auto Approval is on, the owner "
-            "reviews requests and the channel receives the final PAID or REJECTED receipt. "
-            "Account-specific payment or withdrawal problems need admin review."
+            "reviews requests and the channel receives the final PAID or REJECTED receipt."
         )
     if any(x in q for x in ("channel security", "force join", "required channel", "join channel", "developer channel")):
         return (
@@ -756,7 +776,7 @@ def botworld_support_answer(message):
         return (
             "🎟 GIFT CODES\n\nOpen Gift Code in the created bot's user menu and enter "
             "the code exactly as provided. Codes must be valid and have remaining uses. "
-            "If a valid code fails, send the code and error to Support for review."
+            "If a valid code fails, report the error here for admin review."
         )
     if any(x in q for x in ("task", "complete task", "bonus", "reward")):
         return (
@@ -783,10 +803,19 @@ def botworld_support_answer(message):
         )
     if any(x in q for x in ("support", "contact admin", "contact support", "help me")):
         return (
-            "💬 Send your question here in BOT WORLD Support. I can explain BOT WORLD "
-            "features, and anything requiring an admin decision will be sent to the owner."
+            "💬 Just type your BOT WORLD question here. I can explain the platform's "
+            "features and guide you through the available options."
         )
-    return None
+
+    # Unknown BOT WORLD-specific matters go to the owner; unrelated chat does not.
+    botworld_context = (
+        "botworld", "bot world", "my bot", "created bot", "my account", "my user",
+        "my premium", "my withdrawal", "my task", "my referral", "my channel",
+        "my payment", "my balance", "my settings", "my admin", "my gift"
+    )
+    if any(term in q for term in botworld_context):
+        return None
+    return "I'm sorry, I can't help with that. I'm here to assist you with BOT WORLD."
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
