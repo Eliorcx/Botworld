@@ -370,31 +370,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     log.exception("Could not fully stop deleted created bot %s", bot_record_id)
             await q.edit_message_text(f"✅ {bot_label} was deleted from your bot list.")
             return
-    if data.startswith("support:reply:"):
-        if not is_owner(uid):
-            await q.answer("Only the BOT WORLD admin can reply.", show_alert=True)
-            return
-        parts = data.split(":")
-        if len(parts) != 4 or not parts[2].isdigit() or not parts[3].isdigit():
-            await q.message.reply_text("This support reply button is invalid.")
-            return
-        bot_record_id, target_user_id = int(parts[2]), int(parts[3])
-        with flask_app.app_context():
-            bot_record = db.session.get(CreatedBot, bot_record_id)
-            valid = bool(bot_record and not bot_record.deleted and bot_record.active)
-        if not valid:
-            await q.message.reply_text("This created bot is no longer connected, so a reply cannot be sent.")
-            return
-        clear_flow(context)
-        context.user_data["support_reply_bot_id"] = bot_record_id
-        context.user_data["support_reply_user_id"] = target_user_id
-        context.user_data["state"] = "support_admin_reply"
-        await q.message.reply_text(
-            f"↩️ Enter your reply to user {target_user_id}. It will be delivered through the originating bot.",
-            reply_markup=admin_kb()
-        )
-        return
-
     if data.startswith("inbox:seen:") and is_owner(uid):
         try:
             item_id = int(data.rsplit(":", 1)[1])
@@ -764,33 +739,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if text in sum(MAIN_MENU, []):
         clear_flow(context)
     state = context.user_data.get("state")
-
-    if is_owner(uid) and state == "support_admin_reply":
-        bot_record_id = context.user_data.get("support_reply_bot_id")
-        target_user_id = context.user_data.get("support_reply_user_id")
-        try:
-            with flask_app.app_context():
-                bot_record = db.session.get(CreatedBot, int(bot_record_id or 0))
-                if not bot_record or bot_record.deleted or not bot_record.active:
-                    raise RuntimeError("The originating bot is no longer connected.")
-                child_token = decrypt_token(bot_record.encrypted_token)
-                bot_label = f"@{bot_record.username}"
-            await asyncio.to_thread(
-                telegram_request, "sendMessage", child_token,
-                {"chat_id": int(target_user_id), "text": "💬 SUPPORT REPLY\n\n" + text}
-            )
-            clear_flow(context)
-            await update.effective_message.reply_text(
-                f"✅ Reply sent to user {target_user_id} through {bot_label}.",
-                reply_markup=admin_kb()
-            )
-        except Exception as exc:
-            log.exception("Could not deliver central support reply: bot=%s user=%s", bot_record_id, target_user_id)
-            await update.effective_message.reply_text(
-                f"❌ Reply could not be delivered: {str(exc)[:180]}\n\nYou can send the reply again.",
-                reply_markup=admin_kb()
-            )
-        return
 
     if not state:
         if text in sum(MAIN_MENU, []):
@@ -4506,6 +4454,22 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
 
+
+async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    uid = update.effective_user.id
+    if uid != child_admin_id(context):
+        await query.answer("Only this bot's admin can reply.", show_alert=True)
+        return
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] != "reply" or not parts[2].isdigit():
+        return
+    context.user_data["child_state"] = "support_reply"
+    context.user_data["support_reply_user_id"] = int(parts[2])
+    await query.message.reply_text("↩️ Type your reply to this user. It will be delivered privately by this bot.")
+
+
 async def send_reuploaded_broadcast(bot, recipient_id, message):
     """Re-upload broadcast content as a fresh message, without forwarding attribution."""
     caption = message.caption
@@ -5641,36 +5605,52 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if state == "support_reply":
+        if uid != child_admin_id(context):
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("support_reply_user_id", None)
+            return
+        target_id = context.user_data.pop("support_reply_user_id", None)
+        context.user_data.pop("child_state", None)
+        if not target_id:
+            await update.effective_message.reply_text("This support reply session has expired.")
+            return
+        try:
+            await context.bot.send_message(
+                chat_id=int(target_id),
+                text=f"💬 SUPPORT REPLY\\n\\n{text}"
+            )
+            await update.effective_message.reply_text("✅ Your reply has been sent to the user.")
+        except Exception:
+            log.exception("Could not deliver support reply to user %s", target_id)
+            await update.effective_message.reply_text("❌ Reply could not be delivered. The user may have blocked this bot.")
+        return
+
     if state == "support":
         context.user_data.pop("child_state", None)
         try:
-            if not TOKEN or not OWNER_ID:
-                raise RuntimeError("BOT WORLD admin delivery is not configured.")
-            bot_record_id = int(record_id)
-            owner_chat_id = int(OWNER_ID)
+            admin_id = child_admin_id(context)
+            if not admin_id:
+                raise RuntimeError("This created bot's admin is not configured.")
             bot_username = str(context.application.bot.username or "Unknown")
-            admin_payload = {
-                "chat_id": owner_chat_id,
-                "text": (
-                    "📩 NEW SUPPORT MESSAGE\n\n"
-                    f"Bot: @{bot_username}\n"
-                    f"User ID: {uid}\n\n"
-                    f"Message:\n{text}"
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=(
+                    "📩 NEW SUPPORT MESSAGE\\n\\n"
+                    f"Bot: @{bot_username}\\n"
+                    f"User ID: {uid}\\n\\n"
+                    f"Message:\\n{text}"
                 ),
-                "reply_markup": {
-                    "inline_keyboard": [[{
-                        "text": "↩️ Reply",
-                        "callback_data": f"support:reply:{bot_record_id}:{uid}"
-                    }]]
-                }
-            }
-            await asyncio.to_thread(telegram_request, "sendMessage", TOKEN, admin_payload)
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("↩️ Reply", callback_data=f"support:reply:{uid}")
+                ]])
+            )
             await update.effective_message.reply_text(
                 "✅ Message sent successfully.",
                 reply_markup=child_user_keyboard()
             )
         except Exception:
-            log.exception("Could not forward created-bot support message to BOT WORLD admin")
+            log.exception("Could not forward created-bot support message to its admin")
             await update.effective_message.reply_text(
                 "❌ Your message could not be delivered. Please try again.",
                 reply_markup=child_user_keyboard()
@@ -6044,6 +6024,7 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
+        child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
         child.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, child_user_text))
 
         initialized = False
