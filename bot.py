@@ -3730,6 +3730,61 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.message.reply_text("Status Settings are available to this bot's owner only.")
             return
+        if data == "user:status:clear_history:begin":
+            await q.message.reply_text(
+                "⚠️ CLEAR BOT HISTORY\n\n"
+                "This will permanently erase this bot's users, balances, referrals, "
+                "withdrawals, gift codes and redemptions, task records, admins, admin "
+                "activity, support history, verification sessions, and all custom settings "
+                "including channels and menu configuration.\n\n"
+                "The bot's Telegram connection, token, owner and BOT WORLD registration "
+                "will remain intact. The bot will start fresh, like a newly connected bot.\n\n"
+                "Do you want to continue to the final confirmation?",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("Continue", callback_data="user:status:clear_history:confirm1"),
+                    InlineKeyboardButton("Cancel", callback_data="user:admin_status")
+                ]])
+            )
+            return
+        if data == "user:status:clear_history:confirm1":
+            await q.message.reply_text(
+                "🚨 FINAL CONFIRMATION\n\n"
+                "This reset cannot be undone. All bot-specific user data, balances, "
+                "financial records, referrals, history and settings listed above will be erased.\n\n"
+                "The Telegram bot connection will be preserved.\n\n"
+                "Are you absolutely sure you want to permanently clear everything?",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("🗑 YES, CLEAR EVERYTHING", callback_data="user:status:clear_history:confirm2"),
+                    InlineKeyboardButton("Cancel", callback_data="user:admin_status")
+                ]])
+            )
+            return
+        if data == "user:status:clear_history:confirm2":
+            try:
+                with flask_app.app_context():
+                    for model in (MiniAppVerificationSession, GiftCodeRedemption,
+                                  ReferralSecurityRecord, BotWithdrawal,
+                                  BotTaskCompletion, SupportMessage,
+                                  AdminActionLog, BotAdmin):
+                        db.session.query(model).filter_by(bot_id=record_id).delete(synchronize_session=False)
+                    db.session.query(GiftCode).filter_by(bot_id=record_id).delete(synchronize_session=False)
+                    db.session.query(BotUser).filter_by(bot_id=record_id).delete(synchronize_session=False)
+                    config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                    if config:
+                        config.settings = {}
+                    db.session.commit()
+                for user_state in context.application.user_data.values():
+                    user_state.clear()
+                await q.message.reply_text(
+                    "✅ Everything has been cleared. Your bot connection is still active and the bot is ready to start fresh."
+                )
+            except Exception:
+                with flask_app.app_context():
+                    db.session.rollback()
+                log.exception("Clear History failed for created bot %s", record_id)
+                await q.message.reply_text("❌ Clear History could not be completed. Please try again.")
+                return
+            data = "user:admin_status"
         actions = {
             "user:status:start": ("bot_active", True, "▶️ Bot started. Ordinary users can access it again."),
             "user:status:stop": ("bot_active", False, "⏹ Bot stopped. Owner controls remain available."),
@@ -3770,6 +3825,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                  InlineKeyboardButton("❌ Turn Off Verification", callback_data="user:status:verification_off")],
                 [InlineKeyboardButton("👤 Allow Unverified Users", callback_data="user:status:allow_unverified"),
                  InlineKeyboardButton("🚫 Don't Allow Unverified Users", callback_data="user:status:deny_unverified")],
+                [InlineKeyboardButton("🗑 Clear History", callback_data="user:status:clear_history:begin")],
                 [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
             ])
         )
@@ -4351,16 +4407,14 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                          record_id, recipient_id, str(exc)[:160])
             await asyncio.sleep(0.05)
         total = len(recipients)
-        await update.effective_message.reply_text(
-            "📢 BROADCAST STATISTICS\n\n"
-            f"👥 Total recipients: {total}\n"
-            f"✅ Successfully sent: {sent_count}\n"
-            f"❌ Failed: {failed_count}",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-                 InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
-                ])
+        await context.bot.send_message(
+            chat_id=uid,
+            text=(
+                "📢 BROADCAST STATISTICS\n\n"
+                f"👥 Total recipients: {total}\n"
+                f"✅ Successfully sent: {sent_count}\n"
+                f"❌ Failed: {failed_count}"
+            )
         )
         return
 
