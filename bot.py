@@ -3085,8 +3085,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         name = context.application.bot_data.get("botworld_name", "this bot")
         removal_notice = None
 
-        # Telegram reply keyboards are client-side: remove them with a message,
-        # then delete the old menu message before showing the replacement.
+        # Apply the selected Telegram keyboard immediately. A new ReplyKeyboardMarkup
+        # replaces the old keypad; Inline mode explicitly removes the reply keyboard.
         if style == "inline":
             removal_notice = await context.bot.send_message(
                 chat_id=q.message.chat_id,
@@ -3094,40 +3094,22 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 reply_markup=ReplyKeyboardRemove()
             )
 
-        if old_menu_id:
-            try:
-                await context.bot.delete_message(
-                    chat_id=int(old_menu_chat_id),
-                    message_id=int(old_menu_id)
-                )
-            except Exception as exc:
-                log.info("Previous main menu was already unavailable (chat=%s message=%s): %s",
-                         old_menu_chat_id, old_menu_id, str(exc)[:160])
-
         if style == "inline":
             account = child_account_summary(record_id, uid, q.from_user)
-            main_menu_text = f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}"
-            # Reuse the Font chooser message as the new inline Main Menu so
-            # the selected menu opens immediately without leaving an old
-            # dashboard message behind.
-            try:
-                menu_message = await q.message.edit_text(
-                    main_menu_text,
-                    reply_markup=child_inline_menu_keyboard(child_settings(record_id))
-                )
-            except Exception:
-                menu_message = await context.bot.send_message(
-                    chat_id=q.message.chat_id,
-                    text=main_menu_text,
-                    reply_markup=child_inline_menu_keyboard(child_settings(record_id))
-                )
+            menu_message = await context.bot.send_message(
+                chat_id=q.message.chat_id,
+                text=f"👋 Welcome to {name}!\\n\\nSelect an option below.\\n\\n{account}",
+                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
+            )
         else:
             menu_message = await context.bot.send_message(
                 chat_id=q.message.chat_id,
-                text=f"👋 Welcome to {name}!\n\nSelect an option below.",
+                text=f"👋 Welcome to {name}!\\n\\nSelect an option below.",
                 reply_markup=child_user_keyboard(child_settings(record_id))
             )
 
+        # Save the newly displayed menu first, so every later refresh uses this
+        # exact message and the chosen layout without requiring /start.
         context.user_data["child_main_menu_message_id"] = menu_message.message_id
         context.user_data["child_main_menu_chat_id"] = menu_message.chat_id
         context.user_data["child_main_menu_style"] = style
@@ -3139,19 +3121,21 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 db.session.commit()
         context.user_data.pop("child_state", None)
 
-        # Keypad mode uses a fresh message with the Reply Keyboard;
-        # inline mode already transformed the Font chooser into Main Menu.
-        if style == "keypad" and q.message and q.message.message_id != menu_message.message_id:
-            try:
-                await context.bot.delete_message(
-                    chat_id=q.message.chat_id,
-                    message_id=q.message.message_id
-                )
-            except Exception as exc:
-                log.debug("Could not remove Font chooser message: %s", str(exc)[:160])
+        # Remove the previous dashboard and the style chooser, but never delete
+        # the newly-created menu.
+        for obsolete_id, obsolete_chat_id in (
+            (old_menu_id, old_menu_chat_id),
+            (q.message.message_id if q.message else None, q.message.chat_id if q.message else None),
+        ):
+            if obsolete_id and obsolete_chat_id and int(obsolete_id) != int(menu_message.message_id):
+                try:
+                    await context.bot.delete_message(
+                        chat_id=int(obsolete_chat_id),
+                        message_id=int(obsolete_id)
+                    )
+                except Exception as exc:
+                    log.debug("Could not remove previous menu/chooser message: %s", str(exc)[:160])
 
-        # Remove the temporary keyboard-dismissal message after Telegram has
-        # processed the ReplyKeyboardRemove update.
         if removal_notice:
             try:
                 await context.bot.delete_message(
