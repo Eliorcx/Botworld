@@ -5618,7 +5618,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(
                 chat_id=int(target_id),
-                text=f"💬 SUPPORT REPLY\\n\\n{text}"
+                text=f"💬 SUPPORT REPLY\n\n{text}"
             )
             await update.effective_message.reply_text("✅ Your reply has been sent to the user.")
         except Exception:
@@ -5636,10 +5636,10 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(
                 chat_id=admin_id,
                 text=(
-                    "📩 NEW SUPPORT MESSAGE\\n\\n"
-                    f"Bot: @{bot_username}\\n"
-                    f"User ID: {uid}\\n\\n"
-                    f"Message:\\n{text}"
+                    "📩 NEW SUPPORT MESSAGE\n\n"
+                    f"Bot: @{bot_username}\n"
+                    f"User ID: {uid}\n\n"
+                    f"Message:\n{text}"
                 ),
                 reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton("↩️ Reply", callback_data=f"support:reply:{uid}")
