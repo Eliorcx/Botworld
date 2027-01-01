@@ -2601,6 +2601,7 @@ async def child_channel_security_monitor(bot, record_id):
                     invitee = db.session.get(BotUser, invitee_id)
                     if not record or not invitee:
                         continue
+                    should_notify = bool(invitee.channel_verified)
                     if not record.deducted:
                         inviter = db.session.get(BotUser, record.inviter_id)
                         if inviter:
@@ -2609,6 +2610,8 @@ async def child_channel_security_monitor(bot, record_id):
                         record.deducted_at = utcnow()
                     invitee.channel_verified = False
                     db.session.commit()
+                if not should_notify:
+                    continue
                 try:
                     await child_join_prompt(
                         SimpleNamespace(reply_text=lambda *args, **kwargs: bot.send_message(
