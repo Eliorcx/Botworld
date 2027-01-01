@@ -2588,7 +2588,7 @@ async def child_bonus_countdown(bot, chat_id, message_id, expiry):
             label = f"{days}d {hours:02}h {minutes:02}m {seconds:02}s" if days else f"{hours:02}h {minutes:02}m {seconds:02}s"
             try:
                 await bot.edit_message_text(
-                    f"🎁 BONUS CLAIMED\n\n⏳ Next bonus in: {label}",
+                    f"🎁 BONUS ALREADY CLAIMED\n\n⏳ You can try again in: {label}",
                     chat_id=chat_id, message_id=message_id
                 )
             except Exception as exc:
@@ -4002,7 +4002,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.edit_message_text("🎁 The daily bonus is currently unavailable.")
             return
         if already:
-            await q.edit_message_text("🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry))
+            await q.edit_message_text("🎁 BONUS ALREADY CLAIMED\n\n⏳ You can try again in: " + remaining_label(expiry))
             return
         sent = await q.edit_message_text(
             f"🎁 BONUS CLAIMED SUCCESSFULLY\n\nAmount added: {child_money(amount)}\n\n⏳ Next bonus in: 24 hours."
@@ -5204,7 +5204,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 expiry = expiry.replace(tzinfo=timezone.utc)
         if expiry and expiry > utcnow():
             sent = await update.effective_message.reply_text(
-                "🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry)
+                "🎁 BONUS ALREADY CLAIMED\n\n⏳ You can try again in: " + remaining_label(expiry)
             )
             jobs = context.application.bot_data.setdefault("bonus_countdowns", {})
             old = jobs.pop(uid, None)
