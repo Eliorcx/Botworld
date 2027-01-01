@@ -1394,7 +1394,7 @@ async def child_bonus_countdown(bot, chat_id, message_id, expiry):
             except Exception as exc:
                 if "message is not modified" not in str(exc).lower():
                     log.debug("Bonus countdown update: %s", exc)
-            await asyncio.sleep(30)
+            await asyncio.sleep(1)
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -1407,6 +1407,22 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
+
+    if data == "user:invite_stats":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            invited = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).order_by(BotUser.created_at.desc()).limit(100).all() if user else []
+            count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
+            names = [f"• {person.first_name or 'User'}" + (f" (@{person.username})" if person.username else "") for person in invited]
+        link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
+        await q.message.reply_text(
+            f"👥 YOUR INVITE STATISTICS\n\nTotal Invites: {count}\n\n"
+            + ("\n".join(names) if names else "No one has joined through your invite link yet."),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))
+            ]])
+        )
+        return
 
     if data == "user:bonus":
         with flask_app.app_context():
@@ -1536,6 +1552,20 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
 
+async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if query.from_user.id != child_admin_id(context):
+        await query.answer("Only this bot's owner can reply.", show_alert=True)
+        return
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] != "reply" or not parts[2].isdigit():
+        return
+    context.user_data["child_state"] = "support_reply"
+    context.user_data["support_reply_user_id"] = int(parts[2])
+    await query.message.reply_text("↩️ Type your reply to this user. It will be delivered privately by this bot.")
+
+
 async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
@@ -1620,13 +1650,37 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if state == "support_reply":
+        if uid != child_admin_id(context):
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("support_reply_user_id", None)
+            return
+        target_id = context.user_data.pop("support_reply_user_id", None)
+        context.user_data.pop("child_state", None)
+        if not target_id:
+            await update.effective_message.reply_text("This support reply session has expired.")
+            return
+        try:
+            await context.bot.send_message(
+                chat_id=int(target_id),
+                text=f"💬 SUPPORT REPLY\n\n{text}"
+            )
+            await update.effective_message.reply_text("✅ Your reply has been sent to the user.")
+        except Exception:
+            log.exception("Could not deliver support reply to user %s", target_id)
+            await update.effective_message.reply_text("❌ Reply could not be delivered. The user may have blocked this bot.")
+        return
+
     if state == "support":
         context.user_data.pop("child_state", None)
         try:
             await context.bot.send_message(
                 child_admin_id(context),
                 f"💬 SUPPORT MESSAGE\n\nBot: @{context.application.bot.username}\n"
-                f"From: {update.effective_user.full_name} ({uid})\n\n{text}"
+                f"From: {update.effective_user.full_name} ({uid})\n\n{text}",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("↩️ Reply to User", callback_data=f"support:reply:{uid}")
+                ]])
             )
             await update.effective_message.reply_text("✅ Your support message has been sent.", reply_markup=child_user_keyboard())
         except Exception:
@@ -1642,10 +1696,23 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             balance = child_money(user.balance if user else 0)
+            invite_count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
+            withdrawn_total = db.session.query(
+                db.func.coalesce(db.func.sum(BotWithdrawal.amount), 0)
+            ).filter_by(bot_id=record_id, bot_user_id=user.id).scalar() if user else 0
+        invite_link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
         await update.effective_message.reply_text(
-            f"👤 MY ACCOUNT\n\nName: {update.effective_user.full_name}\n"
-            f"Username: @{update.effective_user.username or 'Not set'}\nTelegram ID: {uid}\n\n"
-            f"💰 Balance: {balance}", reply_markup=child_user_keyboard()
+            f"👤 MY ACCOUNT\n\n"
+            f"Name: {update.effective_user.full_name}\n"
+            f"Username: @{update.effective_user.username or 'Not set'}\n"
+            f"Telegram ID: {uid}\n\n"
+            f"💰 Balance: {balance}\n"
+            f"👥 Total Invites: {invite_count}\n"
+            f"💸 Total Withdrawn: {child_money(withdrawn_total)}",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("👥 Invite Statistics", callback_data="user:invite_stats")],
+                [InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=invite_link))]
+            ])
         )
     elif text == "👥 Invite":
         with flask_app.app_context():
@@ -1656,9 +1723,11 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
         await update.effective_message.reply_text(
             "👥 YOUR INVITED USERS\n\n🚀 Invite more, earn more, withdraw more!\n\n"
-            f"Invited users: {count}\n\nYour invite link:\n{link}\n\n"
+            f"Total Invites: {count}\n\n"
             + ("\n".join(names) if names else "You have not invited anyone yet."),
-            reply_markup=child_user_keyboard(), disable_web_page_preview=True
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))
+            ]]), disable_web_page_preview=True
         )
     elif text == "📋 Tasks":
         with flask_app.app_context():
@@ -1677,9 +1746,15 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if expiry and expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
         if expiry and expiry > utcnow():
-            await update.effective_message.reply_text(
-                "🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Refresh", callback_data="user:bonus")]])
+            sent = await update.effective_message.reply_text(
+                "🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry)
+            )
+            jobs = context.application.bot_data.setdefault("bonus_countdowns", {})
+            old = jobs.pop(uid, None)
+            if old:
+                old.cancel()
+            jobs[uid] = asyncio.create_task(
+                child_bonus_countdown(context.bot, sent.chat_id, sent.message_id, expiry)
             )
         else:
             await update.effective_message.reply_text(
@@ -1709,15 +1784,27 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("💬 Send your message to the bot owner.")
     elif text == "📊 Statistics":
         with flask_app.app_context():
-            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
-            total = BotUser.query.filter_by(bot_id=record_id).count()
-            invites = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
-            record = db.session.get(CreatedBot, record_id)
-            creator_username = record.owner.username if record and record.owner else None
-        creator = f"@{creator_username.lstrip('@')}" if creator_username else "Not set"
+            total_users = BotUser.query.filter_by(bot_id=record_id).count()
+            total_invites = BotUser.query.filter(
+                BotUser.bot_id == record_id, BotUser.referred_by.isnot(None)
+            ).count()
+            total_withdrawn = db.session.query(
+                db.func.coalesce(db.func.sum(BotWithdrawal.amount), 0)
+            ).filter_by(bot_id=record_id).scalar()
+            total_paid = db.session.query(
+                db.func.coalesce(db.func.sum(BotWithdrawal.net_amount), 0)
+            ).filter(
+                BotWithdrawal.bot_id == record_id,
+                db.func.lower(BotWithdrawal.status) == "paid"
+            ).scalar()
         await update.effective_message.reply_text(
-            f"📊 BOT STATISTICS\n\n👥 Total Users: {total}\n👥 Your Invites: {invites}\n"
-            f"👤 Created by: {creator}", reply_markup=child_user_keyboard()
+            f"📊 BOT STATISTICS\n\n"
+            f"👥 Total Users: {total_users}\n"
+            f"👥 Total Invites: {total_invites}\n"
+            f"💸 Total Withdrawn: {child_money(total_withdrawn)}\n"
+            f"💰 Total Paid: {child_money(total_paid)}\n\n"
+            f"👤 Created by: @Bot_worldx_bot",
+            reply_markup=child_user_keyboard()
         )
 
 async def start_managed_bot(record_id: int):
@@ -1748,6 +1835,7 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
+        child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
         child.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, child_user_text))
 
         initialized = False
