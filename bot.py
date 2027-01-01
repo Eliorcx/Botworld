@@ -3071,8 +3071,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop("child_state", None)
             await show_child_earning_settings(q.message, record_id)
             return
-        if len(parts) == 5 and parts[2] == "currency" and parts[3].isdigit() and parts[4] == "select":
-            return
         if len(parts) == 4 and parts[2] == "currency" and parts[3].isdigit():
             page = int(parts[3])
             page_size = 20
@@ -3096,7 +3094,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if nav:
                 rows.append(nav)
             rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")])
-            await q.message.reply_text("💱 SELECT CURRENCY\\n\\nChoose the currency used for all balances, rewards, bonuses, fees and withdrawal amounts.", reply_markup=InlineKeyboardMarkup(rows))
+            await q.message.reply_text("💱 SELECT CURRENCY\n\nChoose the currency used for all balances, rewards, bonuses, fees and withdrawal amounts.", reply_markup=InlineKeyboardMarkup(rows))
             return
         if len(parts) == 5 and parts[2:4] == ["currency", "choose"] and parts[4] in CHILD_CURRENCIES:
             code = parts[4]
