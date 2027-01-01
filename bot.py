@@ -1915,13 +1915,13 @@ async def child_join_prompt(target, name, context=None, notice=None):
         force = settings.get("force_join_channels", []) or []
         normal = settings.get("normal_channels", []) or []
         payment = settings.get("payment_channel")
-    rows = [[InlineKeyboardButton("📢 Join Developer Channel", url="https://t.me/Elior_updates")]]
+    rows = [[InlineKeyboardButton("Developer Channel", url="https://t.me/Elior_updates")]]
     for channel in force:
-        rows.append([InlineKeyboardButton("➕ Join " + str(channel.get("title", "Required Channel"))[:50], url=channel["link"])])
+        rows.append([InlineKeyboardButton(str(channel.get("title", "Required Channel"))[:64], url=channel["link"])])
     for channel in normal:
-        rows.append([InlineKeyboardButton("📢 Join " + str(channel.get("title", "Channel"))[:50], url=channel["link"])])
+        rows.append([InlineKeyboardButton(str(channel.get("title", "Channel"))[:64], url=channel["link"])])
     if payment:
-        rows.append([InlineKeyboardButton("💳 Join " + str(payment.get("title", "Payment Channel"))[:50], url=payment["link"])])
+        rows.append([InlineKeyboardButton(str(payment.get("title", "Payment Channel"))[:64], url=payment["link"])])
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")])
     text = f"👋 Welcome to {name}!\n\nPlease join the Developer Channel and all channels listed below, then tap I've Joined."
     if notice:
