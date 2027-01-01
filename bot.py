@@ -1755,6 +1755,53 @@ def child_admin_permission_for_state(state):
     if state.startswith(("task_",)): return "task_settings"
     return None
 
+async def child_delete_message_safely(bot, chat_id, message_id):
+    """Best-effort cleanup; never let Telegram deletion restrictions break a bot flow."""
+    if not chat_id or not message_id:
+        return
+    try:
+        await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+    except Exception as exc:
+        log.debug("Message cleanup skipped for %s/%s: %s", chat_id, message_id, str(exc)[:160])
+
+
+async def child_cleanup_transition(context, user_id, chat_id, message_id, feature):
+    """Delete the previous bot screen and the user's last trigger only on feature changes."""
+    previous = context.user_data.get("child_active_feature")
+    if previous == feature:
+        return
+    await child_delete_message_safely(context.bot, chat_id, message_id)
+    trigger_id = context.user_data.pop("child_last_user_message_id", None)
+    trigger_chat = context.user_data.pop("child_last_user_chat_id", None)
+    if trigger_id and trigger_chat:
+        await child_delete_message_safely(context.bot, trigger_chat, trigger_id)
+    context.user_data["child_active_feature"] = feature
+
+
+def child_callback_feature(data):
+    value = str(data or "")
+    if value.startswith("join:"):
+        return "join"
+    if not value.startswith("user:"):
+        return "user:other"
+    action = value.split(":")[1] if len(value.split(":")) > 1 else "other"
+    if action.startswith("admin_"):
+        return "admin:" + action[len("admin_"):]
+    if action in ("wd", "withdrawreview"):
+        return "admin:withdrawal"
+    if action in ("channel_add", "channel_list", "channel_remove", "channel_security"):
+        return "admin:channels"
+    if action == "config":
+        return "admin:configuration"
+    if action.startswith("admin_manage"):
+        return "admin:management"
+    if action.startswith("admin"):
+        return "admin:" + action
+    if action in ("menu", "account", "invite", "tasks", "bonus", "gift", "withdraw", "support", "statistics", "refresh"):
+        return "menu:" + action
+    return "feature:" + action
+
+
 def child_admin_allowed(context, telegram_id, permission):
     owner_id = child_admin_id(context)
     if int(telegram_id) == owner_id:
@@ -2413,6 +2460,12 @@ async def restore_premium_bot_data(query, context):
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
+    await child_cleanup_transition(
+        context, update.effective_user.id, update.effective_message.chat_id,
+        context.user_data.get("child_last_bot_message_id"), "join"
+    )
+    context.user_data["child_last_user_message_id"] = update.effective_message.message_id
+    context.user_data["child_last_user_chat_id"] = update.effective_message.chat_id
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     if update.effective_user.id != child_admin_id(context):
         with flask_app.app_context():
@@ -2486,6 +2539,9 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+    await child_cleanup_transition(
+        context, query.from_user.id, query.message.chat_id, query.message.message_id, "join"
+    )
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     child_set_currency_context(record_id)
     if query.from_user.id != child_admin_id(context):
@@ -2589,8 +2645,14 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.effective_user:
+    if not update.effective_user or not update.effective_message:
         return
+    await child_cleanup_transition(
+        context, update.effective_user.id, update.effective_message.chat_id,
+        context.user_data.get("child_last_bot_message_id"), "admin:home"
+    )
+    context.user_data["child_last_user_message_id"] = update.effective_message.message_id
+    context.user_data["child_last_user_chat_id"] = update.effective_message.chat_id
     context.user_data.pop("child_state", None)
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     telegram_user = update.effective_user
@@ -2663,6 +2725,10 @@ async def child_bonus_countdown(bot, chat_id, message_id, expiry):
 async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
+    await child_cleanup_transition(
+        context, q.from_user.id, q.message.chat_id, q.message.message_id,
+        child_callback_feature(q.data)
+    )
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     child_set_currency_context(record_id)
     uid = q.from_user.id
@@ -4407,7 +4473,12 @@ async def send_reuploaded_broadcast(bot, recipient_id, message):
 async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
-    text = (update.effective_message.text or update.effective_message.caption or "").strip()
+    incoming_message = update.effective_message
+    text = (incoming_message.text or incoming_message.caption or "").strip()
+    # Keep the latest user input until the user leaves this feature; it is
+    # removed together with the previous bot screen on the next feature change.
+    context.user_data["child_last_user_message_id"] = incoming_message.message_id
+    context.user_data["child_last_user_chat_id"] = incoming_message.chat_id
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     child_set_currency_context(record_id)
     uid = update.effective_user.id
@@ -4601,11 +4672,26 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not state:
         with flask_app.app_context():
             menu_settings_for_text = child_settings(record_id)
+        normalized_label = text
+        menu_feature = next((key for key, (label, _) in CHILD_MENU_ITEMS.items()
+                             if normalized_label in (label, (menu_settings_for_text.get("menu_labels") or {}).get(key))), None)
+        if menu_feature:
+            await child_cleanup_transition(
+                context, uid, incoming_message.chat_id,
+                context.user_data.get("child_last_bot_message_id"), "menu:" + menu_feature
+            )
         labels = dict(menu_settings_for_text.get("menu_labels") or {})
         for key, (default_label, _) in CHILD_MENU_ITEMS.items():
             if labels.get(key) == text:
                 text = default_label
                 break
+    if state and uid == owner_id:
+        state_feature = "admin:" + str(child_admin_permission_for_state(state) or state.split("_", 1)[0])
+        if context.user_data.get("child_active_feature") != state_feature:
+            await child_cleanup_transition(
+                context, uid, incoming_message.chat_id,
+                context.user_data.get("child_last_bot_message_id"), state_feature
+            )
     if uid != owner_id and state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
         await child_admin_log(context, uid, "Submitted " + state.replace("_", " ").replace(":", " ").title())
 
