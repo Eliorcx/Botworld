@@ -1525,15 +1525,12 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     }
     ok, missing = await child_required_channels_ok(context.bot, record_id, telegram_user.id)
     if not ok:
-        try:
-            await query.edit_message_text(
-                f"❌ Membership not verified for {missing}.\n\nJoin all required channels, then tap I've Joined again.",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🔄 Check Membership Again", callback_data="join:verify")]
-                ])
-            )
-        except Exception:
-            await child_join_prompt(query.message, context.application.bot_data.get("botworld_name", "this bot"), context)
+        await child_join_prompt(
+            query.message,
+            context.application.bot_data.get("botworld_name", "this bot"),
+            context,
+            notice=f"❌ Membership not verified for {missing}. Please join the listed channels."
+        )
         return
     try:
         await query.edit_message_text("✅ Required channel membership verified.")
@@ -2172,6 +2169,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     state = context.user_data.get("child_state")
 
     if state == "withdraw_account":
+        with flask_app.app_context():
+            if not child_settings(record_id).get("payment_channel"):
+                context.user_data.pop("child_state", None)
+                context.user_data.pop("withdraw_account", None)
+                await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
+                return
         if len(text) > 300:
             await update.effective_message.reply_text("Enter a valid withdrawal account (maximum 300 characters).")
             return
