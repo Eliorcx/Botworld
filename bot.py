@@ -151,7 +151,7 @@ def parse_duration(value):
         return timedelta(days=30 * amount)
     return None
 
-async def countdown_message(bot, chat_id, message_id, expiry):
+async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
     try:
         while True:
             now = utcnow()
@@ -166,7 +166,7 @@ async def countdown_message(bot, chat_id, message_id, expiry):
             label = f"{days}d {hours:02}h {minutes:02}m {seconds:02}s" if days else f"{hours:02}h {minutes:02}m {seconds:02}s"
             try:
                 await bot.edit_message_text(
-                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nDuration: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
+                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nDuration: {duration_label}\nExpires at: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
                     chat_id=chat_id, message_id=message_id)
             except Exception as exc:
                 if "message is not modified" not in str(exc).lower():
@@ -223,6 +223,15 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["broadcast_audience"] = audience
         context.user_data["state"] = "broadcast_message"
         await q.edit_message_text("Now send the broadcast message.")
+        return
+    if data.startswith("userreply:") and not is_owner(uid):
+        context.user_data["state"] = "user_reply"
+        await q.message.reply_text("Type your reply to the BOT WORLD admin.")
+        return
+    if data.startswith("premium:count"):
+        with flask_app.app_context():
+            premium_total = sum(1 for user in User.query.all() if user.is_premium)
+        await q.message.reply_text(f"💎 Active Premium Users: {premium_total}")
         return
     if data.startswith("adminreply:") and is_owner(uid):
         target_id = int(data.split(":", 1)[1])
@@ -320,7 +329,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     premium_count = User.query.filter(User.premium_until.isnot(None)).count()
                 await update.effective_message.reply_text(
                     (listing or "You haven't connected any bots yet.") +
-                    f"\n\n💎 Premium users: {premium_count}", reply_markup=main_kb())
+                    f"\n\n💎 Premium users: {premium_count}",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 Premium Users", callback_data="premium:count")]]))
             elif text == "⭐ Premium":
                 await update.effective_message.reply_text(
                     "⭐ BOT WORLD PREMIUM\n\n"
@@ -383,7 +393,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("✅ Your appeal has been sent for review.")
         return
 
-    if state == "connect_token" and not is_owner(uid):
+    if state == "connect_token":
         clear_flow(context)
         if len(text) > 200 or not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", text):
             await update.effective_message.reply_text("That token format doesn't look valid. Open Create Bot and follow the numbered guide.", reply_markup=main_kb())
@@ -485,7 +495,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sent = await update.effective_message.reply_text(
             f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nDuration: {text}\n\n⏳ Expires in: calculating…",
             reply_markup=admin_kb())
-        context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry))
+        context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
         return
 
     if state == "disable_premium":
@@ -521,10 +531,23 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             sent = await context.bot.send_message(
                 chat_id=target_id,
                 text=f"📩 NEW ADMIN MESSAGE\n\n{text}",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply", callback_data=f"adminreply:{uid}")]]))
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply", callback_data=f"userreply:{uid}")]]))
             await update.effective_message.reply_text("✅ Message sent successfully.", reply_markup=admin_kb())
         except Exception as exc:
             await update.effective_message.reply_text(f"Message could not be delivered: {str(exc)[:160]}", reply_markup=admin_kb())
+        return
+
+    if state == "user_reply" and not is_owner(uid):
+        clear_flow(context)
+        if OWNER_ID:
+            try:
+                await context.bot.send_message(chat_id=int(OWNER_ID),
+                    text=f"↩️ REPLY TO ADMIN MESSAGE\\n\\nFrom Telegram ID: {uid}\\n\\n{text}")
+                await update.effective_message.reply_text("✅ Your reply has been sent to the BOT WORLD admin.", reply_markup=main_kb())
+            except Exception:
+                await update.effective_message.reply_text("Your reply could not be delivered. Please try again later.", reply_markup=main_kb())
+        else:
+            await update.effective_message.reply_text("Support is temporarily unavailable.", reply_markup=main_kb())
         return
 
     if state == "admin_reply" and is_owner(uid):
