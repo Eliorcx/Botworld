@@ -2314,7 +2314,6 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
     with flask_app.app_context():
         settings = child_settings(record_id)
         verification_enabled = settings.get("verification_enabled", False) is True
-        allow_unverified = settings.get("allow_unverified_users", False) is True
     if not verification_enabled:
         await open_created_bot_menu(message, context, telegram_user, referrer_id)
         return
@@ -2333,8 +2332,6 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
         base_url = base_url[:-8]
     verify_url = base_url + "/miniapp/verify/" + ticket
     rows = [[InlineKeyboardButton("🔐 Verify Your Account", web_app=WebAppInfo(url=verify_url))]]
-    if allow_unverified:
-        rows.append([InlineKeyboardButton("Continue as Unverified", callback_data="join:unverified")])
     await message.reply_text(
         "🔐 ACCOUNT VERIFICATION\n\n"
         "Your required Telegram channel membership and WhatsApp channel appearances are complete. "
@@ -2378,37 +2375,12 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not valid:
             await query.message.reply_text("❌ This verification confirmation has expired or was already used. Please restart verification.")
             return
-        await open_created_bot_menu(query.message, context, query.from_user, referrer_id)
         with flask_app.app_context():
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(query.from_user.id)).first()
             if user:
                 user.identity_verified = True
                 db.session.commit()
-        return
-    if (query.data or "") == "join:unverified":
-        with flask_app.app_context():
-            settings = child_settings(record_id)
-            permitted = (settings.get("verification_enabled", False) is True
-                         and settings.get("allow_unverified_users", False) is True)
-        if not permitted:
-            await query.message.reply_text("Unverified access is disabled by this bot's owner.")
-            return
-        ok, missing = await child_required_channels_ok(context.bot, record_id, query.from_user.id)
-        if not ok:
-            await child_join_prompt(
-                query.message, context.application.bot_data.get("botworld_name", "this bot"),
-                context, notice=f"❌ Membership not verified for {missing}. Please join the listed channels."
-            )
-            return
-        context.user_data.pop("pending_whatsapp_referrer_id", None)
-        context.user_data.pop("pending_referrer_id", None)
-        context.user_data.pop("whatsapp_prompt_seen", None)
-        await open_created_bot_menu(query.message, context, query.from_user, None)
-        with flask_app.app_context():
-            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(query.from_user.id)).first()
-            if user:
-                user.identity_verified = False
-                db.session.commit()
+        await open_created_bot_menu(query.message, context, query.from_user, referrer_id)
         return
     if (query.data or "") == "join:whatsapp_next":
         record_id = int(context.application.bot_data.get("botworld_record_id", 0))
