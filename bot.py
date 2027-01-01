@@ -4602,7 +4602,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("child_state", None)
             return
         currency_name = " ".join(text.strip().split())
-        if not 2 <= len(currency_name) <= 60 or any(ch in currency_name for ch in "|\\n\\r"):
+        if not 2 <= len(currency_name) <= 60 or any(ch in currency_name for ch in "|\n\r"):
             await update.effective_message.reply_text(
                 "Enter only the currency name, for example Naira, Dollar, USDT, Euro or Bitcoin."
             )
