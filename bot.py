@@ -3400,6 +3400,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await show_withdrawal_settings(q.message,context); return
         if action=="account" and option=="set":
             context.user_data["child_state"]="channel_add_payment_link"
+            context.user_data["return_to_withdrawal_settings"]=True
             await q.message.reply_text("🏦 Enter the public Telegram channel link to use as the Withdrawal Account. The bot must be an administrator in that channel.")
             return
         if action=="account" and option=="remove":
@@ -3449,10 +3450,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
                 return
             context.user_data["child_state"]="withdrawal_daily_limit_"+option
-            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Zero is not allowed."); return
+            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Enter 0 to disable the limit."); return
         if action=="limitconfirm" and option in ("amount","count"):
             context.user_data["child_state"]="withdrawal_daily_limit_"+option
-            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Zero is not allowed."); return
+            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Enter 0 to disable the limit."); return
         if action=="limitcancel":
             context.user_data.pop("child_state",None)
             await q.message.reply_text("Your existing daily withdrawal limit has been kept.")
@@ -4252,9 +4253,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                         saved_request.admin_message_id = admin_notice.message_id
                         saved_request.admin_chat_id = admin_notice.chat_id
                         db.session.commit()
-                    elif payment_destination:
-                await send_withdrawal_status(context.bot,payment_destination,"paid",created_withdrawal,created_user,context)
-                await context.bot.send_message(chat_id=uid,text="✅ Your withdrawal has been submitted for payment.")
+            elif payment_destination:
+                await send_withdrawal_status(context.bot, payment_destination, "paid", created_withdrawal, created_user, context)
+                await context.bot.send_message(chat_id=uid, text="✅ Your withdrawal has been submitted for payment.")
         except Exception:
             log.exception("Could not route created-bot withdrawal notification")
         return
@@ -5210,8 +5211,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             config.settings = settings
             db.session.commit()
         context.user_data.pop("child_state", None)
-        label = "Payment channel" if kind == "payment" else "Force-join channel" if kind == "force" else "Normal channel"
-        await update.effective_message.reply_text(f"✅ {label} added successfully.", reply_markup=child_channel_settings_markup(record_id, owner_id))
+        label = "Withdrawal Account" if kind == "payment" else "Force-join channel" if kind == "force" else "Normal channel"
+        if kind == "payment" and context.user_data.pop("return_to_withdrawal_settings", False):
+            await update.effective_message.reply_text(f"✅ {label} set successfully.")
+            await show_withdrawal_settings(update.effective_message, context)
+        else:
+            await update.effective_message.reply_text(f"✅ {label} added successfully.", reply_markup=child_channel_settings_markup(record_id, owner_id))
         return
 
     if state == "channel_add_whatsapp_link":
