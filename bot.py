@@ -1223,14 +1223,14 @@ EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdr
 def earning_settings_text(values):
     fixed, percent, daily = values.get("withdrawal_fee"), values.get("withdrawal_percentage"), values.get("bonus_amount")
     welcome = values.get("welcome_bonus")
-    return ("💰 EARNING SETTINGS\\n\\n"
-        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\\n"
-        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\\n"
-        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\\n"
-        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\\n"
-        f"Welcome Bonus: {child_money(welcome) if welcome not in (None, '', 0, '0') else 'OFF'}\\n"
-        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\\n"
-        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\\n\\n"
+    return ("💰 EARNING SETTINGS\n\n"
+        f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
+        f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
+        f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
+        f"Daily Bonus: {child_money(daily) if daily not in (None, '', 0, '0') else 'OFF'}\n"
+        f"Welcome Bonus: {child_money(welcome) if welcome not in (None, '', 0, '0') else 'OFF'}\n"
+        f"Withdrawal Fee: {child_money(fixed) if fixed not in (None, '', 0, '0') else 'OFF'}\n"
+        f"Withdrawal Percentage: {str(percent) + '%' if percent not in (None, '', 0, '0') else 'OFF'}\n\n"
         "These settings apply only to this created bot.")
 
 
