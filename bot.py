@@ -102,7 +102,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     clear_flow(context)
-    if not update.effective_user or not is_owner(update.effective_user.id):
+    if not update.effective_user:
+        return
+    if not is_owner(update.effective_user.id):
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=update.effective_user.id).first()
+            if user and user.banned:
+                await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+                return
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
     await update.effective_message.reply_text("👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.", reply_markup=admin_kb())
