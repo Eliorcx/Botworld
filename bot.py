@@ -308,7 +308,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if parts[1] == "ignore":
                 with flask_app.app_context():
                     item = db.session.get(InboxMessage, item_id)
-                    if item and item.status == "open":
+                    if item and item.status == "active":
                         item.status = "ignored"
                         item.handled_at = utcnow()
                         if item.category == "appeals":
@@ -316,21 +316,23 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             if appeal:
                                 appeal.status = "ignored"
                         db.session.commit()
-                        category = item.category
+                        handled = True
                     else:
-                        category = None
-                await q.message.reply_text("⏭ Message ignored. Moving to the next one.")
-                if category:
-                    await show_inbox_category(context.bot, q.message.chat_id, category)
+                        handled = False
+                if handled:
+                    await q.message.reply_text("⏭ Message ignored. Moving to the next queued message.")
+                    await dispatch_next_inbox_item(context)
+                else:
+                    await q.message.reply_text("This inbox message is no longer the active queue item.")
             else:
                 with flask_app.app_context():
                     item = db.session.get(InboxMessage, item_id)
-                    if not item or item.status != "open":
+                    if not item or item.status != "active":
                         category = None
                     else:
                         category = item.category
                 if not category:
-                    await q.message.reply_text("This inbox message has already been handled.")
+                    await q.message.reply_text("This inbox message is not the active queue item.")
                     return
                 clear_flow(context)
                 context.user_data["inbox_reply_id"] = item_id
@@ -424,21 +426,48 @@ async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE")
     log.info("%s delivered to owner: user=%s owner_message=%s", label, user.telegram_id, sent.message_id)
     return True
 
-async def notify_owner_of_inbox_item(context, item_id):
-    """Deliver a new queued item immediately; the database row remains pending."""
+async def notify_owner_of_inbox_item(context, item_id=None):
+    """Present only the oldest pending inbox item; all others stay queued."""
+    await dispatch_next_inbox_item(context)
+
+
+async def dispatch_next_inbox_item(context):
     if not OWNER_ID:
         log.error("Cannot notify owner: OWNER_TELEGRAM_ID is missing.")
         return
     try:
-        await show_inbox_item(context.bot, int(OWNER_ID), item_id)
+        with flask_app.app_context():
+            # A single active row is the global queue lock across all categories.
+            active = InboxMessage.query.filter_by(status="active").order_by(
+                InboxMessage.created_at.asc(), InboxMessage.id.asc()
+            ).first()
+            if active:
+                return
+            item = InboxMessage.query.filter_by(status="open").order_by(
+                InboxMessage.created_at.asc(), InboxMessage.id.asc()
+            ).first()
+            if not item:
+                return
+            item.status = "active"
+            item_id = item.id
+            db.session.commit()
+        try:
+            await show_inbox_item(context.bot, int(OWNER_ID), item_id)
+        except Exception:
+            with flask_app.app_context():
+                failed_item = db.session.get(InboxMessage, item_id)
+                if failed_item and failed_item.status == "active":
+                    failed_item.status = "open"
+                    db.session.commit()
+            raise
     except Exception:
-        log.exception("Inbox item %s remains queued; immediate owner notification failed", item_id)
+        log.exception("Could not deliver the next queued inbox item")
 
 
 async def show_inbox_item(bot, chat_id, item_id):
     with flask_app.app_context():
         item = db.session.get(InboxMessage, item_id)
-        if not item or item.status != "open":
+        if not item or item.status != "active":
             return
         user = db.session.get(User, item.user_id)
         snapshot = {
@@ -469,22 +498,26 @@ async def show_inbox_item(bot, chat_id, item_id):
 async def show_inbox_category(bot, chat_id, category):
     labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
     with flask_app.app_context():
-        item = InboxMessage.query.filter_by(category=category, status="open").order_by(InboxMessage.created_at.asc(), InboxMessage.id.asc()).first()
-        if item:
-            user = db.session.get(User, item.user_id)
-            snapshot = {
-                "id": item.id, "message": item.message,
-                "created_at": item.created_at, "user_id": int(user.telegram_id) if user else None,
-                "name": (user.first_name or "User") if user else "Unknown user",
-                "username": user.username if user else None,
-                "special_id": user.special_id if user else "Unknown"
-            }
+        active = InboxMessage.query.filter_by(status="active").first()
+        pending = InboxMessage.query.filter_by(category=category, status="open").count()
+        active_category = active.category if active else None
+    if active:
+        if active_category == category:
+            await show_inbox_item(bot, chat_id, active.id)
         else:
-            snapshot = None
-    if not snapshot:
-        await bot.send_message(chat_id, f"✅ No pending {labels[category].lower()} messages.")
+            await bot.send_message(
+                chat_id,
+                f"⏳ The inbox is processing {labels.get(active_category, 'another message').lower()} first. "
+                f"Your {labels[category].lower()} messages remain safely queued."
+            )
         return
-    await show_inbox_item(bot, chat_id, snapshot["id"])
+    if pending:
+        # The global FIFO decides which category is next.
+        class _BotContext:
+            pass
+        await bot.send_message(chat_id, "📥 Checking the next message in the global inbox queue...")
+        return
+    await bot.send_message(chat_id, f"✅ No pending {labels[category].lower()} messages.")
 
 async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not is_owner(update.effective_user.id):
@@ -515,9 +548,9 @@ async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ))
         db.session.commit()
         counts = {
-            "appeals": InboxMessage.query.filter_by(category="appeals", status="open").count(),
-            "support": InboxMessage.query.filter_by(category="support", status="open").count(),
-            "responses": InboxMessage.query.filter_by(category="responses", status="open").count()
+            "appeals": InboxMessage.query.filter(InboxMessage.category == "appeals", InboxMessage.status.in_(( "open", "active" ))).count(),
+            "support": InboxMessage.query.filter(InboxMessage.category == "support", InboxMessage.status.in_(( "open", "active" ))).count(),
+            "responses": InboxMessage.query.filter(InboxMessage.category == "responses", InboxMessage.status.in_(( "open", "active" ))).count()
         }
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton(f"⚖️ Ban Appeals ({counts['appeals']})", callback_data="inbox:category:appeals")],
@@ -930,8 +963,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             with flask_app.app_context():
                 item = db.session.get(InboxMessage, int(item_id)) if item_id else None
-                if not item or item.status != "open":
-                    raise RuntimeError("This inbox message has already been handled.")
+                if not item or item.status != "active":
+                    raise RuntimeError("This inbox message is no longer the active queue item.")
                 user = db.session.get(User, item.user_id)
                 if not user:
                     raise RuntimeError("The message sender could not be found.")
@@ -944,7 +977,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             with flask_app.app_context():
                 item = db.session.get(InboxMessage, int(item_id))
-                if item and item.status == "open":
+                if item and item.status == "active":
                     item.status = "replied"
                     item.handled_at = utcnow()
                     if item.category == "appeals":
@@ -959,7 +992,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     db.session.commit()
             clear_flow(context)
             await update.effective_message.reply_text("✅ Reply sent. Moving to the next queued message.", reply_markup=admin_kb())
-            await show_inbox_category(context.bot, update.effective_chat.id, category)
+            await dispatch_next_inbox_item(context)
         except Exception as exc:
             log.exception("Could not process queued inbox reply")
             await update.effective_message.reply_text(f"❌ Reply was not sent: {str(exc)[:180]}\nThe message remains in the queue.", reply_markup=admin_kb())
