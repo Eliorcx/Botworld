@@ -1,4 +1,5 @@
 import asyncio
+from contextvars import ContextVar
 import hashlib
 import secrets
 import logging
@@ -1343,11 +1344,37 @@ def child_account_summary(record_id, uid, telegram_user):
     )
 
 
+CHILD_CURRENCY_SYMBOL = ContextVar("child_currency_symbol", default="₦")
+CHILD_CURRENCIES = {
+    "NGN": ("Nigerian Naira", "₦"), "USD": ("US Dollar", "$"), "EUR": ("Euro", "€"),
+    "GBP": ("British Pound", "£"), "GHS": ("Ghanaian Cedi", "₵"), "KES": ("Kenyan Shilling", "KSh"),
+    "ZAR": ("South African Rand", "R"), "UGX": ("Ugandan Shilling", "USh"), "TZS": ("Tanzanian Shilling", "TSh"),
+    "XOF": ("West African CFA Franc", "CFA"), "XAF": ("Central African CFA Franc", "FCFA"),
+    "CAD": ("Canadian Dollar", "C$"), "AUD": ("Australian Dollar", "A$"), "NZD": ("New Zealand Dollar", "NZ$"),
+    "INR": ("Indian Rupee", "₹"), "PKR": ("Pakistani Rupee", "₨"), "BDT": ("Bangladeshi Taka", "৳"),
+    "CNY": ("Chinese Yuan", "¥"), "JPY": ("Japanese Yen", "¥"), "KRW": ("South Korean Won", "₩"),
+    "AED": ("UAE Dirham", "د.إ"), "SAR": ("Saudi Riyal", "﷼"), "QAR": ("Qatari Riyal", "ر.ق"),
+    "TRY": ("Turkish Lira", "₺"), "CHF": ("Swiss Franc", "CHF"), "SEK": ("Swedish Krona", "kr"),
+    "NOK": ("Norwegian Krone", "kr"), "DKK": ("Danish Krone", "kr"), "BRL": ("Brazilian Real", "R$"),
+    "MXN": ("Mexican Peso", "Mex$"), "EGP": ("Egyptian Pound", "E£"), "MAD": ("Moroccan Dirham", "د.م."),
+    "IDR": ("Indonesian Rupiah", "Rp"), "MYR": ("Malaysian Ringgit", "RM"), "SGD": ("Singapore Dollar", "S$"),
+    "THB": ("Thai Baht", "฿"), "PHP": ("Philippine Peso", "₱"), "VND": ("Vietnamese Dong", "₫"),
+    "RUB": ("Russian Ruble", "₽"), "PLN": ("Polish Złoty", "zł"), "UAH": ("Ukrainian Hryvnia", "₴"),
+}
+CHILD_CURRENCY_CODES = tuple(CHILD_CURRENCIES)
+
 def child_money(value):
     try:
-        return f"{float(value or 0):,.2f}"
+        return f"{CHILD_CURRENCY_SYMBOL.get()}{float(value or 0):,.2f}"
     except (TypeError, ValueError):
-        return "0.00"
+        return f"{CHILD_CURRENCY_SYMBOL.get()}0.00"
+
+
+def child_set_currency_context(record_id):
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+    code = str(settings.get("currency_code", "NGN")).upper()
+    CHILD_CURRENCY_SYMBOL.set(CHILD_CURRENCIES.get(code, CHILD_CURRENCIES["NGN"])[1])
 
 
 EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage")
@@ -1369,6 +1396,7 @@ def earning_settings_text(values):
 
 def earning_settings_keyboard():
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💱 Set Currency", callback_data="user:earning:currency:0")],
         [InlineKeyboardButton("Set Referral Reward", callback_data="user:earning:set:referral_reward")],
         [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="user:earning:set:minimum_withdrawal"), InlineKeyboardButton("Set Maximum Withdrawal", callback_data="user:earning:set:maximum_withdrawal")],
         [InlineKeyboardButton("Create Gift Code", callback_data="user:earning:gift:create"), InlineKeyboardButton("Gift Codes", callback_data="user:earning:gift:list:0")],
@@ -2532,6 +2560,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     q = update.callback_query
     await q.answer()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    child_set_currency_context(record_id)
     uid = q.from_user.id
     data = q.data or ""
     with flask_app.app_context():
@@ -3037,6 +3066,49 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         parts = data.split(":")
         if data == "user:earning:open":
             context.user_data.pop("child_state", None)
+            await show_child_earning_settings(q.message, record_id)
+            return
+        if len(parts) == 5 and parts[2] == "currency" and parts[3].isdigit() and parts[4] == "select":
+            return
+        if len(parts) == 4 and parts[2] == "currency" and parts[3].isdigit():
+            page = int(parts[3])
+            page_size = 20
+            start = page * page_size
+            codes = CHILD_CURRENCY_CODES[start:start + page_size]
+            with flask_app.app_context():
+                current = child_settings(record_id).get("currency_code", "NGN")
+            rows = []
+            for index in range(0, len(codes), 2):
+                pair = []
+                for code in codes[index:index + 2]:
+                    name, symbol = CHILD_CURRENCIES[code]
+                    prefix = "✓ " if code == current else ""
+                    pair.append(InlineKeyboardButton(f"{prefix}{code} {symbol}", callback_data=f"user:earning:currency:choose:{code}"))
+                rows.append(pair)
+            nav = []
+            if page > 0:
+                nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"user:earning:currency:{page-1}"))
+            if start + page_size < len(CHILD_CURRENCY_CODES):
+                nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"user:earning:currency:{page+1}"))
+            if nav:
+                rows.append(nav)
+            rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")])
+            await q.message.reply_text("💱 SELECT CURRENCY\\n\\nChoose the currency used for all balances, rewards, bonuses, fees and withdrawal amounts.", reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if len(parts) == 5 and parts[2:4] == ["currency", "choose"] and parts[4] in CHILD_CURRENCIES:
+            code = parts[4]
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                values = dict(config.settings or {})
+                values["currency_code"] = code
+                config.settings = values
+                db.session.commit()
+            child_set_currency_context(record_id)
+            name, symbol = CHILD_CURRENCIES[code]
+            await q.message.reply_text(f"✅ Currency set to {name} ({symbol}). It will now be used throughout this bot.")
             await show_child_earning_settings(q.message, record_id)
             return
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
@@ -4131,6 +4203,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     text = (update.effective_message.text or update.effective_message.caption or "").strip()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    child_set_currency_context(record_id)
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
