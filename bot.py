@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
@@ -383,6 +384,37 @@ async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE")
     log.info("%s delivered to owner: user=%s owner_message=%s", label, user.telegram_id, sent.message_id)
     return True
 
+async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not is_owner(update.effective_user.id):
+        await update.effective_message.reply_text("You are not authorized to use this command.")
+        return
+    with flask_app.app_context():
+        support_rows = SupportMessage.query.order_by(SupportMessage.created_at.desc()).limit(15).all()
+        appeal_rows = Appeal.query.filter_by(status="open").order_by(Appeal.created_at.desc()).limit(15).all()
+        items = []
+        for row in support_rows:
+            user = db.session.get(User, row.user_id)
+            if user:
+                items.append(("SUPPORT", row.created_at, user.telegram_id, user.first_name, user.special_id, row.message))
+        for row in appeal_rows:
+            user = db.session.get(User, row.user_id)
+            if user:
+                items.append(("BAN APPEAL", row.created_at, user.telegram_id, user.first_name, user.special_id, row.message))
+        items.sort(key=lambda item: item[1] or utcnow(), reverse=True)
+        items = items[:20]
+    if not items:
+        await update.effective_message.reply_text("📥 Your inbox is empty.", reply_markup=admin_kb())
+        return
+    await update.effective_message.reply_text(f"📥 BOT WORLD INBOX\\n\\nShowing {len(items)} latest support messages and open appeals.")
+    for label, created_at, target_id, name, special_id, message in items:
+        stamp = created_at.strftime("%d %b %Y %H:%M UTC") if created_at else "Time unavailable"
+        body = f"💬 {label}\\n\\nFrom: {name or 'User'} ({special_id})\\nTelegram ID: {target_id}\\nReceived: {stamp}\\n\\n{message}"
+        await update.effective_message.reply_text(
+            body[:4000],
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{int(target_id)}")]])
+        )
+
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
@@ -501,18 +533,21 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
-                await send_support_to_owner(context, user, text)
                 db.session.add(SupportMessage(user_id=user.id, message=text))
                 db.session.commit()
-        except Exception as exc:
-            log.exception("Could not forward support message from user %s", uid)
-            await update.effective_message.reply_text(
-                "❌ Your support message could not be delivered. Please try again.\n\n"
-                "The BOT WORLD admin delivery settings may need attention.",
-                reply_markup=main_kb())
-            return
-        clear_flow(context)
-        await update.effective_message.reply_text("✅ Your support message has been delivered to the BOT WORLD admin.", reply_markup=main_kb())
+                snapshot = SimpleNamespace(telegram_id=int(user.telegram_id), first_name=user.first_name,
+                                           username=user.username, special_id=user.special_id)
+            clear_flow(context)
+            try:
+                await send_support_to_owner(context, snapshot, text)
+                await update.effective_message.reply_text("✅ Your support message has been saved and delivered to the BOT WORLD admin.", reply_markup=main_kb())
+            except Exception:
+                log.exception("Support message saved but owner notification failed for user %s", uid)
+                await update.effective_message.reply_text("✅ Your support message has been safely saved. The admin notification could not be sent right now; the owner can retrieve it with /inbox.", reply_markup=main_kb())
+        except Exception:
+            db.session.rollback()
+            log.exception("Could not save support message from user %s", uid)
+            await update.effective_message.reply_text("❌ Your support message could not be saved. Please try again.", reply_markup=main_kb())
         return
 
     if state == "appeal_message" and not is_owner(uid):
@@ -527,17 +562,21 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     clear_flow(context)
                     await update.effective_message.reply_text("You already have an ongoing appeal.")
                     return
-                await send_support_to_owner(context, user, text, "BAN APPEAL")
                 db.session.add(Appeal(user_id=user.id, message=text, status="open"))
                 db.session.commit()
+                snapshot = SimpleNamespace(telegram_id=int(user.telegram_id), first_name=user.first_name,
+                                           username=user.username, special_id=user.special_id)
+            clear_flow(context)
+            try:
+                await send_support_to_owner(context, snapshot, text, "BAN APPEAL")
+                await update.effective_message.reply_text("✅ Your appeal has been saved and delivered for review.")
+            except Exception:
+                log.exception("Appeal saved but owner notification failed for user %s", uid)
+                await update.effective_message.reply_text("✅ Your appeal has been safely saved. The admin notification could not be sent right now; the owner can retrieve it with /inbox.")
         except Exception:
-            log.exception("Could not forward appeal from user %s", uid)
-            await update.effective_message.reply_text(
-                "❌ Your appeal could not be delivered. Please try again. "
-                "The BOT WORLD admin delivery settings may need attention.")
-            return
-        clear_flow(context)
-        await update.effective_message.reply_text("✅ Your appeal has been delivered for review.")
+            db.session.rollback()
+            log.exception("Could not save appeal from user %s", uid)
+            await update.effective_message.reply_text("❌ Your appeal could not be saved. Please try again.")
         return
 
     if state == "connect_token":
@@ -782,6 +821,7 @@ def main():
     application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("admin", admin_command))
+    application.add_handler(CommandHandler("inbox", inbox_command))
     application.add_handler(CommandHandler("cancel", lambda update, context: cancel_command(update, context)))
     application.add_handler(CallbackQueryHandler(handle_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
