@@ -173,12 +173,30 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
     await update.effective_message.reply_text(
-        "👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.",
+        "👑 BOT WORLD ADMIN PANEL\n\n"
+        "💰 EARNING SETTINGS\n"
+        "Manage referral rewards, withdrawal limits, gift codes, daily bonus and withdrawal charges.\n\n"
+        "Tap the button below to open Earning Settings.",
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("💰 Earning Settings", callback_data="earning:open")]
+            [InlineKeyboardButton("💰 OPEN EARNING SETTINGS", callback_data="earning:open")]
         ])
     )
-    await update.effective_message.reply_text("Use the admin menu below for the other controls.", reply_markup=admin_kb())
+    await update.effective_message.reply_text(
+        "Other owner controls are available in the menu below.\n"
+        "You can also open Earning Settings anytime with /earnings.",
+        reply_markup=admin_kb()
+    )
+
+
+async def earnings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    clear_flow(context)
+    if not update.effective_user or not update.effective_message:
+        return
+    if not is_owner(update.effective_user.id):
+        await update.effective_message.reply_text("Only the BOT WORLD owner can manage earning settings.")
+        return
+    with flask_app.app_context():
+        await show_earning_settings(update.effective_message)
 
 def find_user(term):
     value = term.strip()
@@ -3133,6 +3151,8 @@ def main():
     application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("admin", admin_command))
+    application.add_handler(CommandHandler("earnings", earnings_command))
+    application.add_handler(CommandHandler("earning", earnings_command))
     application.add_handler(CommandHandler("inbox", inbox_command))
     application.add_handler(CommandHandler("cancel", lambda update, context: cancel_command(update, context)))
     application.add_handler(CallbackQueryHandler(handle_callback))
