@@ -1200,12 +1200,12 @@ def child_account_summary(record_id, uid, telegram_user):
             db.func.coalesce(db.func.sum(BotWithdrawal.amount), 0)
         ).filter_by(bot_id=record_id, bot_user_id=user.id).scalar() if user else 0
     return (
-        f"👤 MY ACCOUNT\\n\\n"
-        f"Name: {telegram_user.full_name}\\n"
-        f"Username: @{telegram_user.username or 'Not set'}\\n"
-        f"Telegram ID: {uid}\\n\\n"
-        f"💰 Balance: {balance}\\n"
-        f"👥 Total Invites: {invite_count}\\n"
+        f"👤 MY ACCOUNT\n\n"
+        f"Name: {telegram_user.full_name}\n"
+        f"Username: @{telegram_user.username or 'Not set'}\n"
+        f"Telegram ID: {uid}\n\n"
+        f"💰 Balance: {balance}\n"
+        f"👥 Total Invites: {invite_count}\n"
         f"💸 Total Withdrawn: {child_money(withdrawn_total)}"
     )
 
@@ -1320,11 +1320,11 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
         if menu_style == "inline":
             account = child_account_summary(record_id, telegram_user.id, telegram_user)
             await message.reply_text(
-                f"👋 Welcome to {name}!\\n\\n{suffix}{welcome_bonus_notice}\\n\\n{account}",
+                f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}\n\n{account}",
                 reply_markup=child_inline_menu_keyboard()
             )
             return
-    await message.reply_text(f"👋 Welcome to {name}!\\n\\n{suffix}{welcome_bonus_notice}", reply_markup=child_user_keyboard())
+    await message.reply_text(f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}", reply_markup=child_user_keyboard())
 
 
 async def verify_created_bot_member(user_details):
