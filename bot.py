@@ -2341,7 +2341,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data["child_state"] = "admin_add_id"
             await q.message.reply_text("➕ ADD ADMIN\\n\\nEnter the Telegram user ID. The user must have started this bot first.")
             return
-        if action == "remove":
+        if action == "remove" and len(action_parts) == 3:
             rows = []
             for admin in admins_now:
                 with flask_app.app_context():
