@@ -1200,6 +1200,8 @@ def child_user(record_id, tg_user, referrer_id=None):
     else:
         user.username = tg_user.username
         user.first_name = tg_user.first_name or user.first_name
+    # This function is called only after BOT WORLD confirms channel membership.
+    user.channel_verified = True
     db.session.commit()
     return user, created
 
@@ -1413,14 +1415,19 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             invited = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).order_by(BotUser.created_at.desc()).limit(100).all() if user else []
             count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
-            names = [f"• {person.first_name or 'User'}" + (f" (@{person.username})" if person.username else "") for person in invited]
-        link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
+            entries = [
+                f"👤 {person.first_name or 'User'}\n"
+                f"Username: @{person.username}" if person.username else
+                f"👤 {person.first_name or 'User'}\nUsername: Not set"
+                for person in invited
+            ]
+            entries = [
+                entry + f"\nStatus: {'Verified' if person.channel_verified else 'Unverified'}"
+                for entry, person in zip(entries, invited)
+            ]
         await q.message.reply_text(
             f"👥 YOUR INVITE STATISTICS\n\nTotal Invites: {count}\n\n"
-            + ("\n".join(names) if names else "No one has joined through your invite link yet."),
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))
-            ]])
+            + ("\n\n".join(entries) if entries else "No one has joined through your invite link yet.")
         )
         return
 
@@ -1724,7 +1731,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             + ("\n".join(names) if names else "You have not invited anyone yet."),
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("👥 Invite Statistics", callback_data="user:invite_stats")],
-                [InlineKeyboardButton("🔗 Invite Link", url=link)],
                 [InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))]
             ]), disable_web_page_preview=True
         )
