@@ -1554,10 +1554,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     if query.from_user.id != child_admin_id(context):
         await query.answer("Only this bot's owner can reply.", show_alert=True)
         return
+    await query.answer()
     parts = (query.data or "").split(":")
     if len(parts) != 3 or parts[1] != "reply" or not parts[2].isdigit():
         return
