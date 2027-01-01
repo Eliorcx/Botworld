@@ -764,7 +764,20 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.rollback()
                 await update.effective_message.reply_text(f"Could not connect this bot: {str(exc)[:180]}", reply_markup=main_kb())
                 return
-        await update.effective_message.reply_text(f"✅ BOT CONNECTED\n\nName: {item.name}\nUsername: @{item.username}", reply_markup=main_kb())
+        created_at = item.created_at or utcnow()
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        created_at_text = created_at.astimezone(timezone(timedelta(hours=1))).strftime("%d %B %Y, %I:%M:%S %p WAT")
+        bot_link = f"https://t.me/{item.username}"
+        success_message = (
+            "🎉 Bot connected successfully!\n\n"
+            f"🔗 Bot link: {bot_link}\n\n"
+            f"🤖 Bot name: {item.name}\n\n"
+            f"🕒 Creation time: {created_at_text}\n\n"
+            "Kindly use /admin to open your bot.\n\n"
+            "Thank you for using BOT WORLD!"
+        )
+        await update.effective_message.reply_text(success_message, reply_markup=main_kb(), disable_web_page_preview=True)
         return
 
     if state == "user_reply":
