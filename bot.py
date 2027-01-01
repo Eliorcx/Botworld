@@ -3101,11 +3101,21 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         if style == "inline":
             account = child_account_summary(record_id, uid, q.from_user)
-            menu_message = await context.bot.send_message(
-                chat_id=q.message.chat_id,
-                text=f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}",
-                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
-            )
+            main_menu_text = f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}"
+            # Reuse the Font chooser message as the new inline Main Menu so
+            # the selected menu opens immediately without leaving an old
+            # dashboard message behind.
+            try:
+                menu_message = await q.message.edit_text(
+                    main_menu_text,
+                    reply_markup=child_inline_menu_keyboard(child_settings(record_id))
+                )
+            except Exception:
+                menu_message = await context.bot.send_message(
+                    chat_id=q.message.chat_id,
+                    text=main_menu_text,
+                    reply_markup=child_inline_menu_keyboard(child_settings(record_id))
+                )
         else:
             menu_message = await context.bot.send_message(
                 chat_id=q.message.chat_id,
@@ -3124,8 +3134,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 db.session.commit()
         context.user_data.pop("child_state", None)
 
-        # The Font chooser is no longer needed after the new menu is shown.
-        if q.message and q.message.message_id != menu_message.message_id:
+        # Keypad mode uses a fresh message with the Reply Keyboard;
+        # inline mode already transformed the Font chooser into Main Menu.
+        if style == "keypad" and q.message and q.message.message_id != menu_message.message_id:
             try:
                 await context.bot.delete_message(
                     chat_id=q.message.chat_id,
