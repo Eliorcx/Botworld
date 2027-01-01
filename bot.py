@@ -2236,16 +2236,24 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             expiry = user.bonus_next_at
             if expiry and expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
-            if expiry and expiry > utcnow():
+            settings = child_settings(record_id)
+            amount = float(settings.get("bonus_amount", 0) or 0)
+            if amount <= 0:
+                bonus_disabled = True
+                already = False
+            elif expiry and expiry > utcnow():
+                bonus_disabled = False
                 already = True
             else:
-                settings = child_settings(record_id)
-                amount = float(settings.get("bonus_amount", 0) or 0)
-                user.balance = float(user.balance or 0) + max(0, amount)
+                bonus_disabled = False
+                user.balance = float(user.balance or 0) + amount
                 user.bonus_next_at = utcnow() + timedelta(hours=24)
                 expiry = user.bonus_next_at
                 db.session.commit()
                 already = False
+        if bonus_disabled:
+            await q.edit_message_text("🎁 The daily bonus is currently unavailable.")
+            return
         if already:
             await q.edit_message_text("🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry))
             return
