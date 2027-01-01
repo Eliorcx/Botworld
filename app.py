@@ -764,6 +764,9 @@ def initialize_database():
             },
             "bot_user": {
                 "channel_verified": "BOOLEAN NOT NULL DEFAULT FALSE"
+            },
+            "gift_code_redemption": {
+                "telegram_id": "BIGINT"
             }
         }
         for table_name, columns in migrations.items():
@@ -777,6 +780,21 @@ def initialize_database():
                         connection.exec_driver_sql(
                             f"ALTER TABLE {quoted_table} ADD COLUMN {quoted_column} {sql_type}"
                         )
+
+        # Backfill the Telegram identity for redemptions created before this
+        # version, then enforce one use per Telegram account across all bots.
+        if "gift_code_redemption" in inspect(db.engine).get_table_names():
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "UPDATE gift_code_redemption "
+                    "SET telegram_id = (SELECT bot_user.telegram_id FROM bot_user "
+                    "WHERE bot_user.id = gift_code_redemption.bot_user_id) "
+                    "WHERE telegram_id IS NULL"
+                )
+                connection.exec_driver_sql(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_gift_code_telegram_user "
+                    "ON gift_code_redemption (gift_code_id, telegram_id)"
+                )
     finally:
         if lock_cursor is not None:
             try:
