@@ -1438,10 +1438,10 @@ async def show_child_gift_codes(message, record_id, page=0):
         rows, sections = [], []
         for gift in codes:
             used = GiftCodeRedemption.query.filter_by(gift_code_id=gift.id, bot_id=record_id).count()
-            sections.append(f"🎟 {gift.code}\\nAmount: {child_money(gift.amount)}\\nUsed: {used}/{gift.max_uses}")
+            sections.append(f"🎟 {gift.code}\nAmount: {child_money(gift.amount)}\nUsed: {used}/{gift.max_uses}")
             rows.append([InlineKeyboardButton("🗑 Delete " + gift.code, callback_data=f"user:earning:gift:delete:{gift.id}")])
     if not codes:
-        await message.reply_text("🎟 GIFT CODES\\n\\nNo gift codes have been created for this bot.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")]]))
+        await message.reply_text("🎟 GIFT CODES\n\nNo gift codes have been created for this bot.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")]]))
         return
     nav = []
     if page:
@@ -1450,7 +1450,7 @@ async def show_child_gift_codes(message, record_id, page=0):
         nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"user:earning:gift:list:{page+1}"))
     if nav: rows.append(nav)
     rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")])
-    await message.reply_text(f"🎟 GIFT CODES (Page {page+1}/{last+1})\\n\\n" + "\\n\\n────────────\\n\\n".join(sections), reply_markup=InlineKeyboardMarkup(rows))
+    await message.reply_text(f"🎟 GIFT CODES (Page {page+1}/{last+1})\n\n" + "\n\n────────────\n\n".join(sections), reply_markup=InlineKeyboardMarkup(rows))
 
 
 def child_settings(record_id):
@@ -1934,7 +1934,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
             if welcome_bonus > 0:
                 user.balance = float(user.balance or 0) + welcome_bonus
                 db.session.commit()
-                welcome_bonus_notice = f"\\n\\n🎁 Welcome bonus added: {child_money(welcome_bonus)}"
+                welcome_bonus_notice = f"\n\n🎁 Welcome bonus added: {child_money(welcome_bonus)}"
             else:
                 welcome_bonus_notice = ""
         else:
@@ -2374,11 +2374,14 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if action == "open":
             if context.user_data.get("child_state") == "admin_add_id":
                 context.user_data.pop("child_state", None)
-            await q.message.reply_text("👥 ADMIN MANAGEMENT\\n\\nManage people who can access this bot's Admin Panel.",
+            await q.message.reply_text("👥 ADMIN MANAGEMENT\n\nManage people who can access this bot's Admin Panel.",
                 reply_markup=child_admin_management_keyboard(premium_owner)); return
         if action == "add":
             context.user_data["child_state"] = "admin_add_id"
-            await q.message.reply_text("➕ ADD ADMIN\\n\\nEnter the Telegram user ID. The user must have started this bot first.")
+            await q.message.reply_text(
+                "➕ ADD ADMIN\n\nEnter the Telegram user ID. The user must have started this bot first.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin Management", callback_data="user:admin_manage:open")]])
+            )
             return
         if action == "remove" and len(action_parts) == 3:
             rows = []
@@ -2391,7 +2394,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not admins_now:
                 rows.append([InlineKeyboardButton("No admins have been added", callback_data="user:admin_manage:noop")])
             rows.append([InlineKeyboardButton("⬅️ Admin Management", callback_data="user:admin_manage:open")])
-            await q.message.reply_text("➖ REMOVE ADMIN\\n\\nChoose an admin by name:", reply_markup=InlineKeyboardMarkup(rows))
+            await q.message.reply_text("➖ REMOVE ADMIN\n\nChoose an admin by name:", reply_markup=InlineKeyboardMarkup(rows))
             return
         if action == "noop": return
         if action == "remove" and len(action_parts) == 4 and action_parts[3].isdigit():
@@ -2411,8 +2414,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 name=(user_row.first_name if user_row else None) or ((("@"+user_row.username) if user_row and user_row.username else "User"))
                 added=admin.created_at
                 if added and added.tzinfo: added=added.astimezone(timezone(timedelta(hours=1)))
-                sections.append(f"👤 {name}\\n🆔 User ID: {admin.telegram_id}\\n🕒 Added: {added.strftime('%d %B %Y, %I:%M %p') if added else 'Not available'}")
-            await q.message.reply_text("👥 CURRENT ADMINS\\n\\n"+("\\n\\n────────────\\n\\n".join(sections) if sections else "No admins have been added."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")]]))
+                sections.append(f"👤 {name}\n🆔 User ID: {admin.telegram_id}\n🕒 Added: {added.strftime('%d %B %Y, %I:%M %p') if added else 'Not available'}")
+            await q.message.reply_text("👥 CURRENT ADMINS\n\n"+("\n\n────────────\n\n".join(sections) if sections else "No admins have been added."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")]]))
             return
         if action == "history":
             rows=[]
@@ -2424,7 +2427,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 name=(user_row.first_name if user_row else None) or (("@"+user_row.username) if user_row and user_row.username else "User")
                 rows.append([InlineKeyboardButton("👤 "+name,callback_data=f"user:admin_manage:history_user:{admin.telegram_id}")])
             rows.append([InlineKeyboardButton("⬅️ Admin Management",callback_data="user:admin_manage:open")])
-            await q.message.reply_text("📜 ADMIN HISTORY\\n\\nChoose an admin to view their Admin Panel activity.",reply_markup=InlineKeyboardMarkup(rows))
+            await q.message.reply_text("📜 ADMIN HISTORY\n\nChoose an admin to view their Admin Panel activity.",reply_markup=InlineKeyboardMarkup(rows))
             return
         if action == "history_user" and len(action_parts)==4 and action_parts[3].isdigit():
             target_id=int(action_parts[3])
@@ -2436,15 +2439,15 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             for item in logs:
                 stamp=item.created_at
                 if stamp and stamp.tzinfo: stamp=stamp.astimezone(timezone(timedelta(hours=1)))
-                lines.append(f"• {item.action}\\n  {stamp.strftime('%d %b %Y, %I:%M %p') if stamp else 'Time unavailable'}")
-            await q.message.reply_text(f"📜 ADMIN ACTIVITY\\n\\n👤 {name}\\n🆔 {target_id}\\n\\n"+("\\n\\n".join(lines) if lines else "No activity recorded."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin History",callback_data="user:admin_manage:history")]]))
+                lines.append(f"• {item.action}\n  {stamp.strftime('%d %b %Y, %I:%M %p') if stamp else 'Time unavailable'}")
+            await q.message.reply_text(f"📜 ADMIN ACTIVITY\n\n👤 {name}\n🆔 {target_id}\n\n"+("\n\n".join(lines) if lines else "No activity recorded."),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Admin History",callback_data="user:admin_manage:history")]]))
             return
         if action == "permissions":
             if not premium_owner:
                 await q.answer("Set Admin Permission is available to Premium users only.",show_alert=True); return
             if not admins_now:
                 await q.message.reply_text("Add at least one admin before setting permissions."); return
-            await q.message.reply_text("🔐 SET ADMIN PERMISSION\\n\\nWho should these permissions apply to?",
+            await q.message.reply_text("🔐 SET ADMIN PERMISSION\n\nWho should these permissions apply to?",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("👥 All Admins",callback_data="user:admin_manage:scope:all")],
                     [InlineKeyboardButton("👤 Particular Admins",callback_data="user:admin_manage:scope:particular")],
@@ -2455,7 +2458,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if action_parts[3]=="all":
                 context.user_data["admin_permission_targets"]=[int(a.telegram_id) for a in admins_now]
                 context.user_data["admin_permission_page"]="panel"
-                await q.message.reply_text("ADMIN PANEL PERMISSIONS\\n\\nTap each item to switch between Allow and Deny.",
+                await q.message.reply_text("ADMIN PANEL PERMISSIONS\n\nTap each item to switch between Allow and Deny.",
                     reply_markup=child_admin_permission_keyboard(context,"panel")); return
             if action_parts[3]=="particular":
                 context.user_data["admin_permission_targets"]=[]
@@ -2486,7 +2489,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not context.user_data.get("admin_permission_targets"):
                 await q.answer("Choose at least one admin.",show_alert=True); return
             context.user_data["admin_permission_page"]="panel"
-            await q.message.reply_text("ADMIN PANEL PERMISSIONS\\n\\nTap each item to switch between Allow and Deny.",
+            await q.message.reply_text("ADMIN PANEL PERMISSIONS\n\nTap each item to switch between Allow and Deny.",
                 reply_markup=child_admin_permission_keyboard(context,"panel")); return
         if action == "perm_toggle" and len(action_parts)==5:
             page,key=action_parts[3],action_parts[4]
@@ -2502,7 +2505,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.edit_reply_markup(reply_markup=child_admin_permission_keyboard(context,page)); return
         if action == "perm_next":
             context.user_data["admin_permission_page"]="channels"
-            await q.message.reply_text("CHANNEL SETTINGS PERMISSIONS\\n\\nSet access to each channel-management feature.",
+            await q.message.reply_text("CHANNEL SETTINGS PERMISSIONS\n\nSet access to each channel-management feature.",
                 reply_markup=child_admin_permission_keyboard(context,"channels")); return
         if action == "perm_back":
             await q.message.reply_text("ADMIN PANEL PERMISSIONS",reply_markup=child_admin_permission_keyboard(context,"panel")); return
@@ -2571,7 +2574,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         with flask_app.app_context():
             style = child_settings(record_id).get("menu_style", "keypad")
         await q.message.reply_text(
-            "🔤 FONT / MENU STYLE\\n\\nKindly choose your font.\\nWhich style would you like your main menu to look like?",
+            "🔤 FONT / MENU STYLE\n\nKindly choose your font.\nWhich style would you like your main menu to look like?",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton(("✅ " if style == "inline" else "") + "Inline", callback_data="user:admin_font:inline"),
                  InlineKeyboardButton(("✅ " if style == "keypad" else "") + "Keypad", callback_data="user:admin_font:keypad")],
@@ -2678,7 +2681,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             key = parts[3]
             context.user_data["child_state"] = "earning_set:" + key
             prompts = {"referral_reward":"Enter the referral reward amount.", "minimum_withdrawal":"Enter the minimum withdrawal amount.", "maximum_withdrawal":"Enter the maximum withdrawal amount.", "bonus_amount":"Enter the daily bonus amount.", "welcome_bonus":"Enter the welcome bonus amount for each new user.", "withdrawal_fee":"Enter the fixed withdrawal fee.", "withdrawal_percentage":"Enter the withdrawal percentage (0–100)."}
-            await q.message.reply_text(prompts[key] + "\\n\\nSend a number. Enter 0 to disable.")
+            await q.message.reply_text(prompts[key] + "\n\nSend a number. Enter 0 to disable.")
             return
         if len(parts) == 4 and parts[2] == "remove" and parts[3] in ("bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage"):
             with flask_app.app_context():
@@ -2695,7 +2698,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         if data == "user:earning:gift:create":
             context.user_data["child_state"] = "earning_gift_code"
-            await q.message.reply_text("🎟 CREATE GIFT CODE\\n\\nEnter a unique code (4–32 letters or numbers).")
+            await q.message.reply_text("🎟 CREATE GIFT CODE\n\nEnter a unique code (4–32 letters or numbers).")
             return
         if len(parts) == 5 and parts[2:4] == ["gift", "list"] and parts[4].isdigit():
             await show_child_gift_codes(q.message, record_id, int(parts[4]))
@@ -3921,7 +3924,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             db.session.add(GiftCode(code=code, max_uses=maximum, amount=amount, bot_id=record_id))
             db.session.commit()
-        await update.effective_message.reply_text(f"✅ Gift code {code} created for this bot.\\nMaximum users: {maximum}\\nReward: {child_money(amount)}")
+        await update.effective_message.reply_text(f"✅ Gift code {code} created for this bot.\nMaximum users: {maximum}\nReward: {child_money(amount)}")
         await show_child_earning_settings(update.effective_message, record_id)
         return
 
