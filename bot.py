@@ -27,6 +27,7 @@ ADMIN_MENU = [
     ["💎 Activate Premium", "📋 Premium Users"],
     ["➖ Disable Premium", "🚫 Ban User"],
     ["♻️ Unban User", "📢 Broadcast"],
+    ["📥 Inbox"],
     ["⬅️ Main Menu"],
 ]
 CANCEL_WORDS = {"cancel", "❌ cancel", "⬅️ main menu", "main menu"}
@@ -442,6 +443,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         clear_flow(context)
         if text == "⬅️ Main Menu":
             await update.effective_message.reply_text("BOT WORLD main menu.", reply_markup=main_kb())
+            return
+        if text == "📥 Inbox":
+            await inbox_command(update, context)
             return
         if text == "📋 Premium Users":
             with flask_app.app_context():
