@@ -226,6 +226,21 @@ class GiftCodeRedemption(db.Model):
     )
 
 
+class BotTaskCompletion(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    task_key = db.Column(db.String(40), nullable=False, index=True)
+    bot_user_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, index=True)
+    telegram_id = db.Column(db.BigInteger, nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default="pending", index=True)
+    reward = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    approved_at = db.Column(db.DateTime(timezone=True))
+    __table_args__ = (
+        db.UniqueConstraint("bot_id", "task_key", "telegram_id", name="uq_bot_task_user"),
+    )
+
+
 # --------------------------------------------------
 # GENERAL HELPERS
 # --------------------------------------------------
