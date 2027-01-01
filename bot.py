@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update, WebAppInfo
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from telegram.error import InvalidToken, Unauthorized
+from telegram.error import Forbidden, InvalidToken
 from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotAdmin, AdminActionLog, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, MiniAppVerificationSession, MINI_APP_URL, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -5540,7 +5540,7 @@ async def child_channel_security_monitor(bot, record_id):
 
 def is_revoked_bot_token_error(exc):
     """Return True only for Telegram authentication failures, not transient polling errors."""
-    if isinstance(exc, (InvalidToken, Unauthorized)):
+    if isinstance(exc, (InvalidToken, Forbidden)):
         return True
     message = str(exc or "").lower()
     return (
