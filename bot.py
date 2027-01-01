@@ -244,7 +244,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             banned_user = User.query.filter_by(telegram_id=uid).first()
             if banned_user and banned_user.banned:
-                await q.message.reply_text(banned_notice(), reply_markup=appeal_markup())
+                await send_banned_notice(q.message, banned_user.ban_reason)
                 return
     if data == "join:verify":
         with flask_app.app_context():
