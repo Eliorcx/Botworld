@@ -1538,14 +1538,26 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
     return rendered
 
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided", suffix=""):
-    rid=int(context.application.bot_data.get("botworld_record_id",0))
+    # ORM instances may have been detached after the withdrawal transaction committed.
+    # Capture primary keys, then reload both records in the active app/database session.
+    withdrawal_id = int(withdrawal.id)
+    user_id = int(user.id)
+    rid = int(context.application.bot_data.get("botworld_record_id", 0))
     with flask_app.app_context():
-        photo=child_settings(rid).get("withdrawal_photo_"+status)
-        caption=withdrawal_status_text(status,withdrawal,user,context,reason) + (("\n\n" + suffix.strip()) if suffix else "")
+        fresh_withdrawal = db.session.get(BotWithdrawal, withdrawal_id)
+        fresh_user = db.session.get(BotUser, user_id)
+        if not fresh_withdrawal or not fresh_user:
+            raise LookupError(
+                f"Withdrawal receipt records not found: withdrawal={withdrawal_id}, user={user_id}"
+            )
+        photo = child_settings(rid).get("withdrawal_photo_" + status)
+        caption = withdrawal_status_text(status, fresh_withdrawal, fresh_user, context, reason)
+        if suffix:
+            caption += "\\n\\n" + suffix.strip()
     if photo:
-        await bot.send_photo(chat_id=chat_id,photo=photo,caption=caption)
+        await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
     else:
-        await bot.send_message(chat_id=chat_id,text=caption)
+        await bot.send_message(chat_id=chat_id, text=caption)
 
 
 def child_all_tasks(settings):
