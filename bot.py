@@ -464,6 +464,29 @@ async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
     with flask_app.app_context():
+        # Bring pending messages from the earlier inbox implementation into
+        # the new queues once, without duplicating already queued records.
+        for legacy in SupportMessage.query.filter_by(is_read=False).all():
+            exists = InboxMessage.query.filter_by(
+                user_id=legacy.user_id, category="support", message=legacy.message
+            ).first()
+            if not exists:
+                db.session.add(InboxMessage(
+                    user_id=legacy.user_id, category="support",
+                    message=legacy.message, status="open",
+                    created_at=legacy.created_at
+                ))
+        for legacy in Appeal.query.filter_by(status="open").all():
+            exists = InboxMessage.query.filter_by(
+                user_id=legacy.user_id, category="appeals", message=legacy.message
+            ).first()
+            if not exists:
+                db.session.add(InboxMessage(
+                    user_id=legacy.user_id, category="appeals",
+                    message=legacy.message, status="open",
+                    created_at=legacy.created_at
+                ))
+        db.session.commit()
         counts = {
             "appeals": InboxMessage.query.filter_by(category="appeals", status="open").count(),
             "support": InboxMessage.query.filter_by(category="support", status="open").count(),
@@ -892,6 +915,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         appeal = Appeal.query.filter_by(user_id=item.user_id, message=item.message, status="open").first()
                         if appeal:
                             appeal.status = "reviewed"
+                    elif item.category == "support":
+                        support = SupportMessage.query.filter_by(user_id=item.user_id, message=item.message, is_read=False).first()
+                        if support:
+                            support.reply = text
+                            support.is_read = True
                     db.session.commit()
             clear_flow(context)
             await update.effective_message.reply_text("✅ Reply sent. Moving to the next queued message.", reply_markup=admin_kb())
