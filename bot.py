@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update, WebAppInfo
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
+from telegram.error import InvalidToken, Unauthorized
 from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotAdmin, AdminActionLog, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, MiniAppVerificationSession, MINI_APP_URL, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -5537,6 +5538,90 @@ async def child_channel_security_monitor(bot, record_id):
             log.exception("Channel Security monitor failed for bot %s", record_id)
 
 
+def is_revoked_bot_token_error(exc):
+    """Return True only for Telegram authentication failures, not transient polling errors."""
+    if isinstance(exc, (InvalidToken, Unauthorized)):
+        return True
+    message = str(exc or "").lower()
+    return (
+        "401 unauthorized" in message
+        or "unauthorized: the bot token is invalid" in message
+        or "invalid bot token" in message
+    )
+
+
+async def disconnect_created_bot(record_id: int, reason="token revoked"):
+    """Disconnect one revoked/deleted child bot without affecting BOT WORLD or other bots."""
+    record_id = int(record_id)
+    owner_telegram_id = None
+    bot_label = "Your bot"
+    with flask_app.app_context():
+        record = db.session.get(CreatedBot, record_id)
+        if not record or record.deleted:
+            return
+        owner = db.session.get(User, record.owner_id)
+        owner_telegram_id = int(owner.telegram_id) if owner else None
+        bot_label = f"{record.name or 'Bot'} (@{record.username})" if record.username else str(record.name or "Bot")
+        record.active = False
+        record.deleted = True
+        db.session.commit()
+
+    # Remove only this child from the in-memory registry.
+    async with MANAGED_BOTS_LOCK:
+        child = MANAGED_BOTS.pop(record_id, None)
+
+    if child:
+        security_task = child.bot_data.get("channel_security_task")
+        if security_task:
+            security_task.cancel()
+        try:
+            if child.updater and child.updater.running:
+                await child.updater.stop()
+        except Exception:
+            log.debug("Revoked bot updater already stopped: record=%s", record_id, exc_info=True)
+        try:
+            if child.running:
+                await child.stop()
+        except Exception:
+            log.debug("Revoked bot application already stopped: record=%s", record_id, exc_info=True)
+        try:
+            await child.shutdown()
+        except Exception:
+            log.debug("Revoked bot shutdown cleanup failed: record=%s", record_id, exc_info=True)
+
+    if owner_telegram_id and TOKEN:
+        notice = (
+            "⚠️ BOT DISCONNECTED\n\n"
+            f"{bot_label} has been disconnected from My Bots.\n\n"
+            "The BotFather link/token was revoked, or the bot was deleted through BotFather. "
+            "If you still want to use it, create or restore the bot in BotFather and connect it again.\n\n"
+            "Your BOT WORLD account and other connected bots are not affected."
+        )
+        try:
+            await asyncio.to_thread(
+                telegram_request, "sendMessage", TOKEN,
+                {"chat_id": owner_telegram_id, "text": notice}
+            )
+        except Exception as exc:
+            log.warning("Could not notify owner %s about disconnected bot %s: %s",
+                        owner_telegram_id, record_id, str(exc)[:180])
+    log.warning("Disconnected revoked child bot only: record=%s reason=%s", record_id, str(reason)[:160])
+
+
+def child_polling_error_callback(record_id: int, exc):
+    """PTB polling callback: schedule cleanup only for revoked/deleted bot tokens."""
+    if not is_revoked_bot_token_error(exc):
+        log.warning("Created bot polling error (will retry normally): record=%s error=%s",
+                    record_id, str(exc)[:180])
+        return
+    try:
+        asyncio.get_running_loop().create_task(
+            disconnect_created_bot(record_id, reason=str(exc))
+        )
+    except RuntimeError:
+        log.exception("Could not schedule revoked-bot cleanup: record=%s", record_id)
+
+
 async def start_managed_bot(record_id: int):
     """Start one saved bot and return only after its polling loop is running."""
     async with MANAGED_BOTS_LOCK:
@@ -5579,7 +5664,8 @@ async def start_managed_bot(record_id: int):
                 raise RuntimeError("Telegram polling is unavailable for this bot.")
             await child.updater.start_polling(
                 drop_pending_updates=False,
-                allowed_updates=Update.ALL_TYPES
+                allowed_updates=Update.ALL_TYPES,
+                error_callback=lambda exc: child_polling_error_callback(int(record_id), exc)
             )
             child.bot_data["channel_security_task"] = asyncio.create_task(
                 child_channel_security_monitor(child.bot, int(record_id))
@@ -5620,7 +5706,10 @@ async def start_all_created_bots(application: Application):
             child = await start_managed_bot(record_id)
             await notify_premium_expiry_to_bot_users(record_id, child)
         except Exception as exc:
-            log.error("Saved bot %s could not be restored: %s", record_id, str(exc)[:240])
+            if is_revoked_bot_token_error(exc):
+                await disconnect_created_bot(record_id, reason=str(exc))
+            else:
+                log.error("Saved bot %s could not be restored: %s", record_id, str(exc)[:240])
     application.bot_data["premium_expiry_monitor"] = asyncio.create_task(
         premium_expiry_monitor(application)
     )
