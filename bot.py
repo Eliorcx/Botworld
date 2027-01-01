@@ -6,6 +6,7 @@ import logging
 from io import BytesIO
 import os
 import re
+from sqlalchemy import inspect as sa_inspect
 import uuid
 from types import SimpleNamespace
 from datetime import timedelta, timezone
@@ -1540,8 +1541,13 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided", suffix=""):
     # ORM instances may have been detached after the withdrawal transaction committed.
     # Capture primary keys, then reload both records in the active app/database session.
-    withdrawal_id = int(withdrawal.id)
-    user_id = int(user.id)
+    # Read ORM identity metadata without touching expired attributes on detached instances.
+    withdrawal_identity = sa_inspect(withdrawal).identity
+    user_identity = sa_inspect(user).identity
+    if not withdrawal_identity or not user_identity:
+        raise LookupError("Withdrawal receipt records have no database identity.")
+    withdrawal_id = int(withdrawal_identity[0])
+    user_id = int(user_identity[0])
     rid = int(context.application.bot_data.get("botworld_record_id", 0))
     with flask_app.app_context():
         fresh_withdrawal = db.session.get(BotWithdrawal, withdrawal_id)
