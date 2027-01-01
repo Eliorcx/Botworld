@@ -554,7 +554,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("❌ Your support message could not be saved. Please try again.", reply_markup=main_kb())
         return
 
-    if state == "appeal_message" and not is_owner(uid):
+    if state == "appeal_message":
         try:
             with flask_app.app_context():
                 user = User.query.filter_by(telegram_id=uid).first()
