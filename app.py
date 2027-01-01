@@ -116,6 +116,19 @@ class BotConfiguration(db.Model):
     )
 
 
+class MiniAppVerificationSession(db.Model):
+    """Short-lived, single-use Telegram Mini App verification ticket."""
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_hash = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    telegram_id = db.Column(db.BigInteger, nullable=False, index=True)
+    referrer_id = db.Column(db.BigInteger)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    verified_at = db.Column(db.DateTime(timezone=True))
+    completed_at = db.Column(db.DateTime(timezone=True))
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class BotAdmin(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"))
@@ -148,6 +161,7 @@ class BotUser(db.Model):
     balance = db.Column(db.Numeric(18, 2), nullable=False, default=0)
     referred_by = db.Column(db.Integer, db.ForeignKey("bot_user.id"))
     channel_verified = db.Column(db.Boolean, nullable=False, default=False)
+    identity_verified = db.Column(db.Boolean, nullable=False, default=False)
     admin_notice_sent = db.Column(db.Boolean, nullable=False, default=False)
     bonus_next_at = db.Column(db.DateTime(timezone=True))
     saved_withdrawal_account = db.Column(db.String(300))
@@ -441,13 +455,109 @@ def health():
     return jsonify({"ok": True, "service": "Botworld"})
 
 
+@app.get("/miniapp")
+def miniapp_home():
+    return """
+    <!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>BOT WORLD Verification</title></head>
+    <body style="margin:0;background:#101827;color:#fff;font-family:Arial,sans-serif;display:grid;min-height:100vh;place-items:center">
+    <main style="text-align:center;padding:28px;max-width:420px">
+    <h2>BOT WORLD Account Verification</h2>
+    <p>Open this page using the Verify Your Account button inside the Telegram bot.</p>
+    </main></body></html>
+    """, 200
+
+
+@app.get("/miniapp/verify/<ticket>")
+def miniapp_verify_page(ticket):
+    ticket_hash = hashlib.sha256(ticket.encode()).hexdigest()
+    session = MiniAppVerificationSession.query.filter_by(ticket_hash=ticket_hash).first()
+    now = datetime.now(timezone.utc)
+    if not session or session.completed_at or session.expires_at <= now:
+        return "This verification link has expired. Return to the Telegram bot and request a new one.", 410
+    safe_ticket = json.dumps(ticket)
+    page = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827"><title>Verify Your Account</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#263b62,#101827 65%);color:#fff;font-family:Arial,sans-serif;display:grid;place-items:center}
+.card{width:min(90%,420px);padding:34px 26px;text-align:center;background:#18243a;border:1px solid #34445f;border-radius:22px;box-shadow:0 18px 55px #0006}
+.spinner{width:66px;height:66px;border:5px solid #ffffff25;border-top-color:#69a7ff;border-radius:50%;margin:8px auto 24px;animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}h2{margin:0 0 12px}p{color:#c8d4e8;line-height:1.55}.status{font-size:14px;color:#8fbaff;margin-top:18px}
+.failed .spinner{animation:none;border-color:#ff7373}.success .spinner{animation:none;border-color:#62d99b}
+</style></head><body><main class="card" id="card"><div class="spinner"></div><h2 id="heading">Verifying your account</h2>
+<p id="message">Please wait while BOT WORLD securely confirms the Telegram account that opened this Mini App.</p><div class="status" id="status">Connecting to Telegram…</div></main>
+<script>
+(function(){
+ const ticket = __TICKET__;
+ const card=document.getElementById("card"), heading=document.getElementById("heading"), message=document.getElementById("message"), status=document.getElementById("status");
+ function fail(text){card.classList.add("failed");heading.textContent="Verification could not be completed";message.textContent=text;status.textContent="Return to your Telegram bot and try again.";}
+ const webApp=window.Telegram&&window.Telegram.WebApp;
+ if(!webApp){fail("Open this link from Telegram using the Verify Your Account button.");return;}
+ webApp.ready();webApp.expand();
+ if(!webApp.initData){fail("Telegram did not provide a signed account session. Reopen the button inside Telegram.");return;}
+ status.textContent="Checking signed Telegram identity…";
+ fetch("/api/miniapp/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:ticket,init_data:webApp.initData})})
+ .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok||!data.ok)throw new Error(data.error||"Verification failed.");return data;})
+ .then(()=>{card.classList.add("success");heading.textContent="Account verified";message.textContent="Your Telegram identity has been confirmed. Returning you to the bot…";status.textContent="Complete";webApp.sendData(ticket);setTimeout(()=>webApp.close(),650);})
+ .catch(error=>fail(error.message||"Verification failed. Please try again."));
+})();
+</script></body></html>"""
+    return page.replace("__TICKET__", safe_ticket), 200
+
+
+@app.post("/api/miniapp/verify")
+def miniapp_verify_api():
+    payload = request.get_json(silent=True) or {}
+    ticket = str(payload.get("ticket") or "")
+    init_data = str(payload.get("init_data") or "")
+    if not ticket or not init_data:
+        return jsonify({"ok": False, "error": "Missing verification information."}), 400
+
+    ticket_hash = hashlib.sha256(ticket.encode()).hexdigest()
+    session = MiniAppVerificationSession.query.filter_by(ticket_hash=ticket_hash).with_for_update().first()
+    now = datetime.now(timezone.utc)
+    if not session or session.completed_at or session.expires_at <= now:
+        return jsonify({"ok": False, "error": "This verification link has expired. Return to the bot for a new link."}), 410
+    if session.verified_at:
+        return jsonify({"ok": True, "message": "This Telegram account is already verified."}), 200
+
+    bot_record = db.session.get(CreatedBot, session.bot_id)
+    if not bot_record or bot_record.deleted:
+        return jsonify({"ok": False, "error": "The created bot is no longer available."}), 404
+    try:
+        child_token = decrypt_token(bot_record.encrypted_token)
+        parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
+        received_hash = parsed.pop("hash", None)
+        auth_date = int(parsed.get("auth_date", "0"))
+        now_ts = int(now.timestamp())
+        if not received_hash or auth_date <= 0 or auth_date > now_ts + 30 or now_ts - auth_date > 600:
+            raise ValueError("Telegram session expired. Reopen the verification button.")
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(parsed.items()))
+        secret_key = hmac.new(b"WebAppData", child_token.encode(), hashlib.sha256).digest()
+        calculated = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calculated, received_hash):
+            raise ValueError("Telegram identity could not be authenticated.")
+        telegram_user = json.loads(parsed.get("user", "{}"))
+        if int(telegram_user.get("id") or 0) != int(session.telegram_id):
+            raise ValueError("This verification link belongs to a different Telegram account.")
+    except (ValueError, TypeError, json.JSONDecodeError, InvalidToken, RuntimeError) as exc:
+        return jsonify({"ok": False, "error": str(exc) or "Verification failed."}), 401
+
+    session.verified_at = now
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Telegram identity verified."}), 200
+
+
 @app.get("/api/status")
 def status():
     return jsonify({
         "ok": True,
         "service": "Botworld",
         "database": "configured",
-        "mini_app": False
+        "mini_app": True
     })
 
 
@@ -791,7 +901,8 @@ def initialize_database():
                 "was_active_before_ban": "BOOLEAN NOT NULL DEFAULT FALSE"
             },
             "bot_user": {
-                "channel_verified": "BOOLEAN NOT NULL DEFAULT FALSE"
+                "channel_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "identity_verified": "BOOLEAN NOT NULL DEFAULT FALSE"
             },
             "gift_code_redemption": {
                 "telegram_id": "BIGINT"
