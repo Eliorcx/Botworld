@@ -750,7 +750,15 @@ def miniapp_statistics(user):
     total_bots = CreatedBot.query.count()
     active_bots = CreatedBot.query.filter_by(active=True, deleted=False).count()
     deleted_bots = CreatedBot.query.filter_by(deleted=True).count()
-    premium_users = sum(1 for row in User.query.all() if row.is_premium)
+    premium_users = User.query.filter(
+        User.premium_until.isnot(None),
+        User.premium_until > datetime.now(timezone.utc)
+    ).count()
+    owner = User.query.filter_by(telegram_id=int(OWNER_ID)).first() if OWNER_ID.isdigit() else None
+    created_by = (
+        "@" + owner.username if owner and owner.username
+        else (owner.first_name if owner else "BOT WORLD")
+    )
     return jsonify({
         "ok": True,
         "total_users": total_users,
@@ -759,7 +767,7 @@ def miniapp_statistics(user):
         "deleted_bots": deleted_bots,
         "premium_users": premium_users,
         "support_messages": SupportMessage.query.count(),
-        "created_by": OWNER_ID
+        "created_by": created_by
     })
 
 
