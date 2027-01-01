@@ -2244,7 +2244,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             with flask_app.app_context():
                 completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
                 if not completion:
-                    completion = BotTaskCompletion(bot_id=record_id, task_key=key, bot_user_id=user.id, telegram_id=uid, status="approved", reward=task.get("reward", 0))
+                    completion = BotTaskCompletion(bot_id=record_id, task_key=key, bot_user_id=user.id, telegram_id=uid, status="approved", reward=task.get("reward", 0), approved_at=utcnow())
                     db.session.add(completion)
                     user.balance = float(user.balance or 0) + float(task.get("reward", 0) or 0)
                 elif completion.status != "approved":
@@ -3337,7 +3337,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             saved = user.saved_withdrawal_account if user else None
             gate_enabled = bool(settings.get("task_before_withdrawal_enabled"))
             required_tasks = int(settings.get("task_before_withdrawal_count", 0) or 0)
-            approved_tasks = BotTaskCompletion.query.filter_by(bot_id=record_id, telegram_id=uid, status="approved").count()
+            active_task_keys = [str(task.get("key")) for task in child_all_tasks(settings)]
+            approved_tasks = BotTaskCompletion.query.filter(
+                BotTaskCompletion.bot_id == record_id,
+                BotTaskCompletion.telegram_id == uid,
+                BotTaskCompletion.status == "approved",
+                BotTaskCompletion.task_key.in_(active_task_keys or ["__no_active_tasks__"])
+            ).count()
         if gate_enabled and approved_tasks < required_tasks:
             await update.effective_message.reply_text(
                 f"📋 TASK REQUIREMENT BEFORE WITHDRAWAL\n\nTask Level: {approved_tasks}/{required_tasks}\n"
