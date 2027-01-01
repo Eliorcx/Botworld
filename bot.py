@@ -1815,12 +1815,12 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
     with flask_app.app_context():
         settings = child_settings(record_id) if record_id is not None else {}
-    await message.reply_text(
+    sent_menu = await message.reply_text(
         f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
         reply_markup=child_user_keyboard(settings)
     )
     if context is not None:
-        context.user_data.pop("child_main_menu_message_id", None)
+        context.user_data["child_main_menu_message_id"] = sent_menu.message_id
         context.user_data["child_main_menu_style"] = "keypad"
 
 
@@ -3034,25 +3034,21 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             config.settings = settings
             db.session.commit()
         old_menu_id = context.user_data.get("child_main_menu_message_id")
-        if style == "keypad" and old_menu_id:
-            try:
-                await context.bot.delete_message(chat_id=q.message.chat_id, message_id=int(old_menu_id))
-            except Exception as exc:
-                log.debug("Could not clear previous inline menu: %s", str(exc)[:160])
-        confirmation = (
-            f"✅ Main menu style set to {style.title()}.\n\n"
-            + ("Account details will appear inside the welcome message, and Refresh is available in the inline menu."
-               if style == "inline" else "Account will appear as a separate keypad button.")
-        )
-        try:
-            await q.message.edit_text(confirmation)
-        except Exception:
-            await q.message.reply_text(confirmation)
+        # Remove the previous menu completely before displaying the selected layout.
         if style == "inline":
-            # Remove the persistent reply keyboard immediately, then show the inline menu.
             await q.message.reply_text("Switching to Inline menu…", reply_markup=ReplyKeyboardRemove())
+        if old_menu_id and int(old_menu_id) != q.message.message_id:
+            try:
+                await context.bot.delete_message(
+                    chat_id=q.message.chat_id,
+                    message_id=int(old_menu_id)
+                )
+            except Exception as exc:
+                log.debug("Could not delete previous main menu: %s", str(exc)[:160])
+
+        name = context.application.bot_data.get("botworld_name", "this bot")
+        if style == "inline":
             account = child_account_summary(record_id, uid, q.from_user)
-            name = context.application.bot_data.get("botworld_name", "this bot")
             menu_message = await q.message.reply_text(
                 f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}",
                 reply_markup=child_inline_menu_keyboard(child_settings(record_id))
@@ -3060,13 +3056,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data["child_main_menu_message_id"] = menu_message.message_id
             context.user_data["child_main_menu_style"] = "inline"
         else:
-            context.user_data.pop("child_main_menu_message_id", None)
-            context.user_data["child_main_menu_style"] = "keypad"
-            name = context.application.bot_data.get("botworld_name", "this bot")
-            await q.message.reply_text(
+            menu_message = await q.message.reply_text(
                 f"👋 Welcome to {name}!\n\nSelect an option below.",
                 reply_markup=child_user_keyboard(child_settings(record_id))
             )
+            context.user_data["child_main_menu_message_id"] = menu_message.message_id
+            context.user_data["child_main_menu_style"] = "keypad"
         return
 
     if data.startswith("user:menu:"):
