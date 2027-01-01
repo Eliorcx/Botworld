@@ -1394,14 +1394,15 @@ async def child_whatsapp_prompt(target, context):
     if not channels:
         return False
     seen = int(context.user_data.get("whatsapp_prompt_seen", 0) or 0)
-    channel = channels[0]
+    rows = [
+        [InlineKeyboardButton("📱 Open " + str(channel.get("title", "WhatsApp Channel"))[:45], url=channel["link"])]
+        for channel in channels
+    ]
+    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:whatsapp_next")])
     await target.reply_text(
-        f"📱 WHATSAPP CHANNEL\n\nJoin our WhatsApp channel:\n{channel['link']}\n\n"
+        f"📱 WHATSAPP CHANNELS\\n\\nPlease join the WhatsApp channel(s) below.\\n\\n"
         f"Step {seen + 1} of {count}. Tap I've Joined to continue.",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📱 Open WhatsApp Channel", url=channel["link"])],
-            [InlineKeyboardButton("✅ I've Joined", callback_data="join:whatsapp_next")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(rows),
         disable_web_page_preview=True
     )
     return True
