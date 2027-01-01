@@ -1094,8 +1094,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # --------------------------------------------------
+
 # CREATED BOT USER EXPERIENCE (ADMIN PANEL EXCLUDED)
-# --------------------------------------------------
 
 def child_user_keyboard():
     return ReplyKeyboardMarkup([
@@ -1113,35 +1113,23 @@ def child_money(value):
         return "0.00"
 
 
-def child_settings(bot_record_id):
-    config = BotConfiguration.query.filter_by(bot_id=bot_record_id).first()
+def child_settings(record_id):
+    config = BotConfiguration.query.filter_by(bot_id=record_id).first()
     return dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
 
 
-def child_setting(settings, *keys, default=None):
-    for key in keys:
-        if key in settings and settings[key] is not None:
-            return settings[key]
-    return default
-
-
-def get_child_user(bot_record_id, tg_user, referrer_id=None):
-    user = BotUser.query.filter_by(bot_id=bot_record_id, telegram_id=tg_user.id).first()
+def child_user(record_id, tg_user, referrer_id=None):
+    user = BotUser.query.filter_by(bot_id=record_id, telegram_id=tg_user.id).first()
     created = user is None
     if created:
-        user = BotUser(
-            bot_id=bot_record_id,
-            telegram_id=tg_user.id,
-            username=tg_user.username,
-            first_name=tg_user.first_name or "User",
-            balance=0
-        )
+        user = BotUser(bot_id=record_id, telegram_id=tg_user.id,
+                       username=tg_user.username, first_name=tg_user.first_name or "User",
+                       balance=0)
         if referrer_id and int(referrer_id) != int(tg_user.id):
-            referrer = BotUser.query.filter_by(bot_id=bot_record_id, telegram_id=int(referrer_id)).first()
+            referrer = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(referrer_id)).first()
             if referrer:
                 user.referred_by = referrer.id
         db.session.add(user)
-        db.session.flush()
     else:
         user.username = tg_user.username
         user.first_name = tg_user.first_name or user.first_name
@@ -1153,14 +1141,401 @@ def child_admin_id(context):
     return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
 
 
-async def child_show_menu(message, bot_name, first_visit=False):
-    heading = f"👋 Welcome to {bot_name}!"
-    if first_visit:
-        heading += "\n\nYour account is ready. Choose an option below to get started."
-    else:
-        heading += "\n\nSelect an option below."
-    await message.reply_text(heading, reply_markup=child_user_keyboard())
+async def child_menu(message, name, first_visit=False):
+    suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
+    await message.reply_text(f"👋 Welcome to {name}!\n\n{suffix}", reply_markup=child_user_keyboard())
 
+
+async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not update.effective_message:
+        return
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = child_admin_id(context)
+    name = context.application.bot_data.get("botworld_name", "this bot")
+    referrer_id = None
+    if context.args:
+        match = re.fullmatch(r"ref_(\d{3,20})", context.args[0].strip())
+        if match:
+            referrer_id = int(match.group(1))
+    with flask_app.app_context():
+        user, created = child_user(record_id, update.effective_user, referrer_id)
+        is_creator = update.effective_user.id == owner_id
+        first_admin_notice = is_creator and not user.admin_notice_sent
+        if first_admin_notice:
+            user.admin_notice_sent = True
+            db.session.commit()
+    if first_admin_notice:
+        await update.effective_message.reply_text(
+            f"👑 You have been set as the admin of {name}.\n\n"
+            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
+            "This one-time notice will not appear again."
+        )
+    await child_menu(update.effective_message, name, first_visit=created)
+
+
+async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or update.effective_user.id != child_admin_id(context):
+        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
+        return
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        record = db.session.get(CreatedBot, record_id)
+        active = bool(record and record.active and not record.deleted)
+        name = record.name if record else "Bot"
+        username = record.username if record else ""
+    if not active:
+        await update.effective_message.reply_text("⚠️ This bot is currently inactive.")
+        return
+    await update.effective_message.reply_text(
+        f"👑 {name.upper()} — ADMIN ACCESS\n\nBot: @{username}\n\n"
+        "Owner authorization verified. The admin panel is not included in this update."
+    )
+
+
+async def child_bonus_countdown(bot, chat_id, message_id, expiry):
+    try:
+        while True:
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            remaining = max(0, int((expiry - utcnow()).total_seconds()))
+            if remaining <= 0:
+                await bot.edit_message_text(
+                    "🎁 BONUS AVAILABLE\n\nYour 24-hour cooldown has ended. You can claim again.",
+                    chat_id=chat_id, message_id=message_id,
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎁 Claim Bonus", callback_data="user:bonus")]])
+                )
+                return
+            days, rem = divmod(remaining, 86400)
+            hours, rem = divmod(rem, 3600)
+            minutes, seconds = divmod(rem, 60)
+            label = f"{days}d {hours:02}h {minutes:02}m {seconds:02}s" if days else f"{hours:02}h {minutes:02}m {seconds:02}s"
+            try:
+                await bot.edit_message_text(
+                    f"🎁 BONUS CLAIMED\n\n⏳ Next bonus in: {label}",
+                    chat_id=chat_id, message_id=message_id
+                )
+            except Exception as exc:
+                if "message is not modified" not in str(exc).lower():
+                    log.debug("Bonus countdown update: %s", exc)
+            await asyncio.sleep(30)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.exception("Bonus countdown stopped")
+
+
+async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    uid = q.from_user.id
+    data = q.data or ""
+
+    if data == "user:bonus":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            if not user:
+                await q.message.reply_text("Send /start first.")
+                return
+            expiry = user.bonus_next_at
+            if expiry and expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if expiry and expiry > utcnow():
+                already = True
+            else:
+                settings = child_settings(record_id)
+                amount = float(settings.get("bonus_amount", 0) or 0)
+                user.balance = float(user.balance or 0) + max(0, amount)
+                user.bonus_next_at = utcnow() + timedelta(hours=24)
+                expiry = user.bonus_next_at
+                db.session.commit()
+                already = False
+        if already:
+            await q.edit_message_text("🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry))
+            return
+        sent = await q.edit_message_text(
+            f"🎁 BONUS CLAIMED SUCCESSFULLY\n\nAmount added: {child_money(amount)}\n\n⏳ Next bonus in: 24 hours."
+        )
+        jobs = context.application.bot_data.setdefault("bonus_countdowns", {})
+        old = jobs.pop(uid, None)
+        if old:
+            old.cancel()
+        jobs[uid] = asyncio.create_task(child_bonus_countdown(context.bot, q.message.chat_id, sent.message_id, expiry))
+        return
+
+    if data == "user:withdraw:new":
+        context.user_data["child_state"] = "withdraw_account"
+        context.user_data.pop("withdraw_account", None)
+        await q.message.reply_text("💳 Enter your withdrawal account.")
+        return
+    if data == "user:withdraw:saved":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            account = user.saved_withdrawal_account if user else None
+        if not account:
+            await q.message.reply_text("No saved account was found. Enter your withdrawal account.")
+            context.user_data["child_state"] = "withdraw_account"
+            return
+        context.user_data["withdraw_account"] = account
+        context.user_data["child_state"] = "withdraw_amount"
+        await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
+        return
+    if data in ("user:withdraw:yes", "user:withdraw:no"):
+        account = context.user_data.pop("withdraw_account_pending", None)
+        if not account:
+            await q.message.reply_text("This step expired. Please select Withdraw again.")
+            return
+        if data.endswith(":yes"):
+            with flask_app.app_context():
+                user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+                if user:
+                    user.saved_withdrawal_account = account
+                    db.session.commit()
+            await q.message.reply_text("✅ Withdrawal account saved.")
+        context.user_data["withdraw_account"] = account
+        context.user_data["child_state"] = "withdraw_amount"
+        await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
+        return
+    if data in ("user:withdraw:confirm", "user:withdraw:decline"):
+        preview = context.user_data.pop("withdraw_preview", None)
+        if data.endswith(":decline"):
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("withdraw_account", None)
+            await q.edit_message_text("Withdrawal declined. No request was placed.")
+            return
+        if not preview:
+            await q.message.reply_text("Withdrawal preview expired. Please start again.")
+            return
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            if not user or float(user.balance or 0) < preview["amount"]:
+                await q.message.reply_text("Insufficient available balance.")
+                return
+            request_row = BotWithdrawal(
+                bot_id=record_id, bot_user_id=user.id, amount=preview["amount"],
+                fee=preview["fee"], net_amount=preview["net"],
+                account=preview["account"], status="pending"
+            )
+            user.balance = float(user.balance or 0) - preview["amount"]
+            db.session.add(request_row)
+            db.session.commit()
+            request_id = request_row.id
+        context.user_data.pop("child_state", None)
+        context.user_data.pop("withdraw_account", None)
+        await q.edit_message_text(
+            "✅ Withdrawal placed successfully.\n\n"
+            f"Amount: {child_money(preview['amount'])}\n"
+            f"Fee: {child_money(preview['fee'])}\n"
+            f"Amount to receive: {child_money(preview['net'])}\n"
+            f"Account: {preview['account']}\n\nStatus: Pending admin review."
+        )
+        try:
+            await context.bot.send_message(
+                child_admin_id(context),
+                f"💸 New withdrawal request for @{context.application.bot.username}\n"
+                f"User: {q.from_user.full_name} ({uid})\n"
+                f"Amount: {child_money(preview['amount'])}\n"
+                f"Account: {preview['account']}\nRequest ID: {request_id}"
+            )
+        except Exception:
+            log.exception("Could not notify created-bot owner of withdrawal")
+        return
+
+    if data.startswith("user:task:"):
+        try:
+            index = int(data.rsplit(":", 1)[1])
+            tasks = context.application.bot_data.get("user_tasks", [])
+            task = tasks[index]
+        except (ValueError, IndexError):
+            await q.message.reply_text("This task is no longer available.")
+            return
+        description = str(task.get("description", "No description provided."))
+        link = str(task.get("link", "")).strip()
+        reward = child_money(task.get("reward", 0))
+        buttons = [[InlineKeyboardButton("Open Task", url=link)]] if link.startswith(("https://", "http://")) else []
+        await q.message.reply_text(
+            f"📋 {str(task.get('title', 'Task'))[:100]}\n\n{description[:2500]}\n\nReward: {reward}",
+            reply_markup=InlineKeyboardMarkup(buttons) if buttons else None
+        )
+
+
+async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not update.effective_message:
+        return
+    text = (update.effective_message.text or "").strip()
+    if not text:
+        return
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    uid = update.effective_user.id
+    state = context.user_data.get("child_state")
+
+    if state == "withdraw_account":
+        if len(text) > 300:
+            await update.effective_message.reply_text("Enter a valid withdrawal account (maximum 300 characters).")
+            return
+        context.user_data["withdraw_account_pending"] = text
+        await update.effective_message.reply_text(
+            f"Would you like us to save this account?\n\n{text}",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ Yes", callback_data="user:withdraw:yes"),
+                InlineKeyboardButton("No", callback_data="user:withdraw:no")
+            ]])
+        )
+        return
+
+    if state == "withdraw_amount":
+        try:
+            amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+            if amount <= 0:
+                raise ValueError()
+        except ValueError:
+            await update.effective_message.reply_text("Enter a valid withdrawal amount greater than zero.")
+            return
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            minimum = settings.get("minimum_withdrawal", settings.get("min_withdrawal", 0))
+            maximum = settings.get("maximum_withdrawal", settings.get("max_withdrawal", 0))
+            fee = max(0, float(settings.get("withdrawal_fee", 0) or 0))
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            balance = float(user.balance or 0) if user else 0
+        if not minimum or not maximum:
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("withdraw_account", None)
+            await update.effective_message.reply_text(
+                "⚠️ Withdrawal is currently unavailable because the admin has not set the minimum and maximum withdrawal amounts.",
+                reply_markup=child_user_keyboard()
+            )
+            return
+        minimum, maximum = float(minimum), float(maximum)
+        if amount < minimum:
+            await update.effective_message.reply_text(f"Minimum withdrawal is {child_money(minimum)}. Enter a valid amount.")
+            return
+        if amount > maximum:
+            await update.effective_message.reply_text(f"Maximum withdrawal is {child_money(maximum)}. Enter a valid amount.")
+            return
+        if amount > balance:
+            await update.effective_message.reply_text(f"Insufficient balance. Available: {child_money(balance)}.")
+            return
+        account = context.user_data.get("withdraw_account")
+        if not account:
+            context.user_data["child_state"] = "withdraw_account"
+            await update.effective_message.reply_text("Enter your withdrawal account first.")
+            return
+        context.user_data["withdraw_preview"] = {
+            "amount": amount, "fee": fee, "net": max(0, amount - fee), "account": account
+        }
+        await update.effective_message.reply_text(
+            "🧾 WITHDRAWAL PREVIEW\n\n"
+            f"Withdrawal amount: {child_money(amount)}\n"
+            f"Fee: {child_money(fee)}\n"
+            f"Amount you will receive: {child_money(max(0, amount-fee))}\n"
+            f"Withdrawal account: {account}\n\nConfirm or decline this request.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ Confirm", callback_data="user:withdraw:confirm"),
+                InlineKeyboardButton("❌ Decline", callback_data="user:withdraw:decline")
+            ]])
+        )
+        return
+
+    if state == "support":
+        context.user_data.pop("child_state", None)
+        try:
+            await context.bot.send_message(
+                child_admin_id(context),
+                f"💬 SUPPORT MESSAGE\n\nBot: @{context.application.bot.username}\n"
+                f"From: {update.effective_user.full_name} ({uid})\n\n{text}"
+            )
+            await update.effective_message.reply_text("✅ Your support message has been sent.", reply_markup=child_user_keyboard())
+        except Exception:
+            log.exception("Could not forward created-bot support message")
+            await update.effective_message.reply_text("❌ Your message could not be delivered.", reply_markup=child_user_keyboard())
+        return
+    if state == "gift_code":
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text("❌ This gift code is invalid or expired.", reply_markup=child_user_keyboard())
+        return
+
+    if text == "👤 Account":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            balance = child_money(user.balance if user else 0)
+        await update.effective_message.reply_text(
+            f"👤 MY ACCOUNT\n\nName: {update.effective_user.full_name}\n"
+            f"Username: @{update.effective_user.username or 'Not set'}\nTelegram ID: {uid}\n\n"
+            f"💰 Balance: {balance}", reply_markup=child_user_keyboard()
+        )
+    elif text == "👥 Invite":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            invited = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).order_by(BotUser.created_at.desc()).limit(50).all() if user else []
+            count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
+            names = [f"• {p.first_name or 'User'}" + (f" (@{p.username})" if p.username else "") for p in invited]
+        link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
+        await update.effective_message.reply_text(
+            "👥 YOUR INVITED USERS\n\n🚀 Invite more, earn more, withdraw more!\n\n"
+            f"Invited users: {count}\n\nYour invite link:\n{link}\n\n"
+            + ("\n".join(names) if names else "You have not invited anyone yet."),
+            reply_markup=child_user_keyboard(), disable_web_page_preview=True
+        )
+    elif text == "📋 Tasks":
+        with flask_app.app_context():
+            tasks = child_settings(record_id).get("tasks", []) or []
+        if not tasks:
+            await update.effective_message.reply_text("📋 AVAILABLE TASKS\n\nNo tasks are available right now. Task rewards default to 0.", reply_markup=child_user_keyboard())
+        else:
+            tasks = tasks[:30]
+            context.application.bot_data["user_tasks"] = tasks
+            rows = [[InlineKeyboardButton(str(task.get("title", f"Task {i+1}"))[:60], callback_data=f"user:task:{i}")] for i, task in enumerate(tasks)]
+            await update.effective_message.reply_text("📋 AVAILABLE TASKS", reply_markup=InlineKeyboardMarkup(rows))
+    elif text == "🎁 Bonus":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            expiry = user.bonus_next_at if user else None
+            if expiry and expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry and expiry > utcnow():
+            await update.effective_message.reply_text(
+                "🎁 BONUS ALREADY CLAIMED\n\n⏳ Next bonus in: " + remaining_label(expiry),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Refresh", callback_data="user:bonus")]])
+            )
+        else:
+            await update.effective_message.reply_text(
+                "🎁 DAILY BONUS\n\nClaim once every 24 hours.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎁 Claim Bonus", callback_data="user:bonus")]])
+            )
+    elif text == "🎟 Gift Code":
+        context.user_data["child_state"] = "gift_code"
+        await update.effective_message.reply_text("🎟 Enter your gift code.")
+    elif text == "💸 Withdraw":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            saved = user.saved_withdrawal_account if user else None
+        if saved:
+            await update.effective_message.reply_text(
+                f"Use your saved withdrawal account?\n\n{saved}",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("✅ Use saved account", callback_data="user:withdraw:saved"),
+                    InlineKeyboardButton("Enter another account", callback_data="user:withdraw:new")
+                ]])
+            )
+        else:
+            context.user_data["child_state"] = "withdraw_account"
+            await update.effective_message.reply_text("💳 Enter your withdrawal account.")
+    elif text == "💬 Support":
+        context.user_data["child_state"] = "support"
+        await update.effective_message.reply_text("💬 Send your message to the bot owner.")
+    elif text == "📊 Statistics":
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            total = BotUser.query.filter_by(bot_id=record_id).count()
+            invites = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
+            record = db.session.get(CreatedBot, record_id)
+            creator_username = record.owner.username if record and record.owner else None
+        creator = f"@{creator_username.lstrip('@')}" if creator_username else "Not set"
+        await update.effective_message.reply_text(
+            f"📊 BOT STATISTICS\n\n👥 Total Users: {total}\n👥 Your Invites: {invites}\n"
+            f"👤 Created by: {creator}", reply_markup=child_user_keyboard()
+        )
 
 async def start_managed_bot(record_id: int):
     """Start one saved bot and return only after its polling loop is running."""
