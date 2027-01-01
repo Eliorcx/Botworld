@@ -813,7 +813,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"💎 Active Premium Users: {total_premium}\n\n👤 Created by Elior", reply_markup=main_kb())
             elif text == "💬 Support":
                 context.user_data["state"] = "support_chat"
-                await update.effective_message.reply_text("💬 BOT WORLD SUPPORT\n\nSend a message to the BOT WORLD owner. Your message will be delivered privately, and the owner will reply to you here.", reply_markup=main_kb())
+                await update.effective_message.reply_text("💬 Send your message to BOT WORLD support.", reply_markup=main_kb())
             elif text == "📢 Promotion":
                 await update.effective_message.reply_text("Coming Soon", reply_markup=main_kb())
         return
