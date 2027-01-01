@@ -1671,14 +1671,14 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
             account = child_account_summary(record_id, telegram_user.id, telegram_user)
             sent = await message.reply_text(
                 f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}\n\n{account}",
-                reply_markup=child_inline_menu_keyboard()
+                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
             )
             if context is not None:
                 context.user_data["child_main_menu_message_id"] = sent.message_id
             return
     sent = await message.reply_text(
         f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
-        reply_markup=child_user_keyboard()
+        reply_markup=child_user_keyboard(child_settings(record_id) if record_id is not None else {})
     )
     if context is not None:
         context.user_data.pop("child_main_menu_message_id", None)
@@ -2392,6 +2392,17 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     uid = q.from_user.id
     data = q.data or ""
 
+    if data.startswith("user:config:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can use Configuration.", show_alert=True)
+            return
+        with flask_app.app_context():
+            config_owner = User.query.filter_by(telegram_id=uid).first()
+            config_premium = bool(config_owner and config_owner.is_premium)
+        if not config_premium:
+            await q.answer("Configuration is available to Premium users only.", show_alert=True)
+            return
+
     if data.startswith("user:admin_manage:"):
         if uid != child_admin_id(context):
             await q.answer("Only the bot owner can manage admins.", show_alert=True)
@@ -2773,7 +2784,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             name = context.application.bot_data.get("botworld_name", "this bot")
             menu_message = await q.message.reply_text(
                 f"👋 Welcome to {name}!\n\nSelect an option below.\n\n{account}",
-                reply_markup=child_inline_menu_keyboard()
+                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
             )
             context.user_data["child_main_menu_message_id"] = menu_message.message_id
             context.user_data["child_main_menu_style"] = "inline"
@@ -2783,7 +2794,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             name = context.application.bot_data.get("botworld_name", "this bot")
             await q.message.reply_text(
                 f"👋 Welcome to {name}!\n\nSelect an option below.",
-                reply_markup=child_user_keyboard()
+                reply_markup=child_user_keyboard(child_settings(record_id))
             )
         return
 
@@ -3808,6 +3819,14 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+    if not state:
+        with flask_app.app_context():
+            menu_settings_for_text = child_settings(record_id)
+        labels = dict(menu_settings_for_text.get("menu_labels") or {})
+        for key, (default_label, _) in CHILD_MENU_ITEMS.items():
+            if labels.get(key) == text:
+                text = default_label
+                break
     if uid != owner_id and state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
         await child_admin_log(context, uid, "Submitted " + state.replace("_", " ").replace(":", " ").title())
 
