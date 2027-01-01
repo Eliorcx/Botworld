@@ -1457,30 +1457,30 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if inviter and inviter.bot_id != record_id:
                 inviter = None
             entries = [
-                f"👤 {person.first_name or 'User'}\\n"
+                f"👤 {person.first_name or 'User'}\n"
                 f"Username: @{person.username}" if person.username else
-                f"👤 {person.first_name or 'User'}\\nUsername: Not set"
+                f"👤 {person.first_name or 'User'}\nUsername: Not set"
                 for person in invited
             ]
             entries = [
-                entry + f"\\nStatus: {'Verified' if person.channel_verified else 'Unverified'}"
+                entry + f"\nStatus: {'Verified' if person.channel_verified else 'Unverified'}"
                 for entry, person in zip(entries, invited)
             ]
             inviter_entry = None
             if inviter:
                 inviter_entry = (
-                    f"👤 INVITED BY\\n\\n"
-                    f"Name: {inviter.first_name or 'User'}\\n"
+                    f"👤 INVITED BY\n\n"
+                    f"Name: {inviter.first_name or 'User'}\n"
                     f"Username: @{inviter.username}" if inviter.username else
-                    f"👤 INVITED BY\\n\\nName: {inviter.first_name or 'User'}\\nUsername: Not set"
+                    f"👤 INVITED BY\n\nName: {inviter.first_name or 'User'}\nUsername: Not set"
                 )
         sections = [
-            f"👥 YOUR INVITE STATISTICS\\n\\nTotal Invites: {count}\\n\\n"
-            + ("\\n\\n".join(entries) if entries else "No one has joined through your invite link yet.")
+            f"👥 YOUR INVITE STATISTICS\n\nTotal Invites: {count}\n\n"
+            + ("\n\n".join(entries) if entries else "No one has joined through your invite link yet.")
         ]
         if inviter_entry:
             sections.append(inviter_entry)
-        await q.message.reply_text("\\n\\n".join(sections))
+        await q.message.reply_text("\n\n".join(sections))
         return
 
     if data == "user:bonus":
