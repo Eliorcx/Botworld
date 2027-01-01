@@ -1380,6 +1380,7 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user:
         return
+    context.user_data.pop("child_state", None)
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     telegram_user = update.effective_user
     relay_details = {
@@ -1639,6 +1640,14 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+
+    if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text(
+            "Broadcast cancelled. Returning to the user menu.",
+            reply_markup=child_user_keyboard()
+        )
+        return
 
     if state == "admin_broadcast_message":
         if uid != owner_id:
