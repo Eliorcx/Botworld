@@ -205,6 +205,25 @@ class AppSetting(db.Model):
     value = db.Column(db.JSON)
 
 
+class GiftCode(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(32), unique=True, nullable=False, index=True)
+    max_uses = db.Column(db.Integer, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class GiftCodeRedemption(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    gift_code_id = db.Column(db.Integer, db.ForeignKey("gift_code.id"), nullable=False, index=True)
+    bot_user_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, index=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    redeemed_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    __table_args__ = (
+        db.UniqueConstraint("gift_code_id", "bot_user_id", name="uq_gift_code_bot_user"),
+    )
+
+
 # --------------------------------------------------
 # GENERAL HELPERS
 # --------------------------------------------------
