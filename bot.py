@@ -2130,7 +2130,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 await q.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("⬅️ Task Settings", callback_data="user:admin_tasks")]]))
             return
-        if action == "withdraw":
+        if action == "withdraw" and not kind:
             with flask_app.app_context():
                 enabled = bool(child_settings(record_id).get("task_before_withdrawal_enabled"))
             if enabled:
