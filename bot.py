@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from io import BytesIO
 import os
 import re
 from types import SimpleNamespace
@@ -1640,6 +1641,94 @@ async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.message.reply_text("↩️ Type your reply to this user. It will be delivered privately by this bot.")
 
 
+async def send_reuploaded_broadcast(bot, recipient_id, message):
+    """Re-upload broadcast content as a fresh message, without forwarding attribution."""
+    caption = message.caption
+    caption_entities = message.caption_entities
+    media_specs = (
+        ("photo", "send_photo", lambda m: m.photo[-1] if m.photo else None),
+        ("video", "send_video", lambda m: m.video),
+        ("document", "send_document", lambda m: m.document),
+        ("audio", "send_audio", lambda m: m.audio),
+        ("voice", "send_voice", lambda m: m.voice),
+        ("animation", "send_animation", lambda m: m.animation),
+        ("video_note", "send_video_note", lambda m: m.video_note),
+        ("sticker", "send_sticker", lambda m: m.sticker),
+    )
+    for media_type, method_name, getter in media_specs:
+        media = getter(message)
+        if media is None:
+            continue
+        telegram_file = await bot.get_file(media.file_id)
+        content = await telegram_file.download_as_bytearray()
+        upload = BytesIO(bytes(content))
+        upload.name = getattr(media, "file_name", None) or f"broadcast.{getattr(media, 'file_unique_id', 'bin')}"
+        method = getattr(bot, method_name)
+        kwargs = {"chat_id": recipient_id, media_type: upload}
+        if media_type not in ("video_note", "sticker") and caption:
+            kwargs["caption"] = caption
+            if caption_entities:
+                kwargs["caption_entities"] = caption_entities
+        await method(**kwargs)
+        return
+
+    if message.text is not None:
+        await bot.send_message(
+            chat_id=recipient_id,
+            text=message.text,
+            entities=message.entities,
+        )
+        return
+    if message.contact:
+        await bot.send_contact(
+            chat_id=recipient_id,
+            phone_number=message.contact.phone_number,
+            first_name=message.contact.first_name,
+            last_name=message.contact.last_name or None,
+            vcard=message.contact.vcard or None,
+        )
+        return
+    if message.location:
+        await bot.send_location(
+            chat_id=recipient_id,
+            latitude=message.location.latitude,
+            longitude=message.location.longitude,
+            horizontal_accuracy=message.location.horizontal_accuracy,
+        )
+        return
+    if message.venue:
+        venue = message.venue
+        await bot.send_venue(
+            chat_id=recipient_id,
+            latitude=venue.location.latitude,
+            longitude=venue.location.longitude,
+            title=venue.title,
+            address=venue.address,
+            foursquare_id=venue.foursquare_id,
+            foursquare_type=venue.foursquare_type,
+            google_place_id=venue.google_place_id,
+            google_place_type=venue.google_place_type,
+        )
+        return
+    if message.poll:
+        poll = message.poll
+        await bot.send_poll(
+            chat_id=recipient_id,
+            question=poll.question,
+            options=[option.text for option in poll.options],
+            is_anonymous=poll.is_anonymous,
+            type=poll.type,
+            allows_multiple_answers=poll.allows_multiple_answers,
+            correct_option_id=poll.correct_option_id,
+            explanation=poll.explanation,
+        )
+        return
+    if message.dice:
+        await bot.send_dice(chat_id=recipient_id, emoji=message.dice.emoji)
+        return
+    raise ValueError("This message type cannot be re-uploaded by the bot.")
+
+
 async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
@@ -1674,15 +1763,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         failed_count = 0
         for recipient_id in recipients:
             try:
-                await context.bot.copy_message(
-                    chat_id=recipient_id,
-                    from_chat_id=update.effective_message.chat_id,
-                    message_id=update.effective_message.message_id
+                await send_reuploaded_broadcast(
+                    context.bot, recipient_id, update.effective_message
                 )
                 sent_count += 1
             except Exception as exc:
                 failed_count += 1
-                log.info("Broadcast delivery failed: bot=%s recipient=%s error=%s",
+                log.info("Broadcast re-upload failed: bot=%s recipient=%s error=%s",
                          record_id, recipient_id, str(exc)[:160])
             await asyncio.sleep(0.05)
         total = len(recipients)
