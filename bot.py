@@ -829,21 +829,30 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
+                # Keep a support record, but deliver this request directly to the
+                # central BOT WORLD owner, just like support in a created bot.
+                support_user = user
                 db.session.add(SupportMessage(user_id=user.id, message=text))
-                queued = InboxMessage(user_id=user.id, category="support", message=text, status="open")
-                db.session.add(queued)
                 db.session.commit()
-                queued_id = queued.id
+            await send_support_to_owner(
+                context,
+                support_user,
+                text,
+                label="NEW BOT WORLD SUPPORT MESSAGE"
+            )
             clear_flow(context)
-            await notify_owner_of_inbox_item(context, queued_id)
             await update.effective_message.reply_text(
-                "📩 Your message has been sent to the BOT WORLD owner. You will receive the reply here.",
+                "✅ Message sent successfully. The BOT WORLD owner will reply here.",
                 reply_markup=main_kb()
             )
         except Exception:
-            db.session.rollback()
-            log.exception("Could not save support message from user %s", uid)
-            await update.effective_message.reply_text("❌ Your message could not be sent. Please try again.", reply_markup=main_kb())
+            with flask_app.app_context():
+                db.session.rollback()
+            log.exception("Could not deliver support message from user %s", uid)
+            await update.effective_message.reply_text(
+                "❌ Your message could not be delivered. Please try again.",
+                reply_markup=main_kb()
+            )
         return
     if state == "appeal_message":
         try:
