@@ -227,9 +227,13 @@ async def begin_action(update, context, action):
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
     data = q.data or ""
     uid = q.from_user.id
+    log.info("Callback received: user=%s data=%s", uid, data[:80])
+    try:
+        await q.answer()
+    except Exception:
+        log.exception("Could not acknowledge callback")
     if not is_owner(uid) and not data.startswith("appeal:"):
         with flask_app.app_context():
             banned_user = User.query.filter_by(telegram_id=uid).first()
@@ -255,20 +259,32 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if data.startswith("userreply:") and not is_owner(uid):
         context.user_data["state"] = "user_reply"
-        await q.message.reply_text("Type your reply to the BOT WORLD admin.")
+        await q.message.reply_text("↩️ Type your reply to the BOT WORLD admin.")
+        log.info("User reply flow started: user=%s", uid)
         return
     if data.startswith("premium:count"):
         with flask_app.app_context():
             premium_total = sum(1 for user in User.query.all() if user.is_premium)
         await q.message.reply_text(f"💎 Active Premium Users: {premium_total}")
         return
-    if data.startswith("adminreply:") and is_owner(uid):
-        target_id = int(data.split(":", 1)[1])
+    if data.startswith("adminreply:"):
+        if not is_owner(uid):
+            await q.message.reply_text("You are not authorized to reply to this message.")
+            return
+        try:
+            target_id = int(data.split(":", 1)[1])
+            if target_id <= 0:
+                raise ValueError("invalid recipient")
+        except (ValueError, IndexError):
+            await q.message.reply_text("This reply button is invalid. Please ask the user to send the message again.")
+            return
+        clear_flow(context)
         context.user_data["support_target_id"] = target_id
         context.user_data["state"] = "admin_reply"
-        await q.message.reply_text("Send your reply to this user.", reply_markup=admin_kb())
+        await q.message.reply_text("↩️ Send your reply to this user.", reply_markup=admin_kb())
+        log.info("Admin reply flow started: owner=%s target=%s", uid, target_id)
         return
-    if data.startswith("appeal:"):
+    if data == "appeal:start":
         with flask_app.app_context():
             user = User.query.filter_by(telegram_id=uid).first()
             if not user or not user.banned:
@@ -278,18 +294,27 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if open_appeal:
                 await q.message.reply_text("You already have an ongoing appeal.")
                 return
-            context.user_data["state"] = "appeal_message"
-        await q.message.reply_text("Please enter your appeal message.")
+        context.user_data["state"] = "appeal_message"
+        await q.message.reply_text("📝 Please enter your appeal message. Your account remains restricted while the appeal is reviewed.")
+        log.info("Appeal flow started: user=%s", uid)
         return
 
 async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE"):
     if not OWNER_ID:
-        raise RuntimeError("BOT WORLD owner is not configured.")
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{user.telegram_id}")]])
-    await context.bot.send_message(
-        chat_id=int(OWNER_ID),
+        raise RuntimeError("OWNER_TELEGRAM_ID is missing from the hosting environment.")
+    try:
+        owner_chat_id = int(OWNER_ID)
+    except (TypeError, ValueError):
+        raise RuntimeError("OWNER_TELEGRAM_ID must be the owner's numeric Telegram ID.")
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{int(user.telegram_id)}")
+    ]])
+    sent = await context.bot.send_message(
+        chat_id=owner_chat_id,
         text=f"💬 {label}\n\nFrom: {user.first_name or 'User'}\nUsername: @{user.username or 'Not set'}\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{message}",
-        reply_markup=markup)
+        reply_markup=markup
+    )
+    log.info("%s delivered to owner: user=%s owner_message=%s", label, user.telegram_id, sent.message_id)
     return True
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -403,13 +428,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             with flask_app.app_context():
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
-                    raise RuntimeError("Your BOT WORLD account could not be found.")
+                    raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
                 await send_support_to_owner(context, user, text)
                 db.session.add(SupportMessage(user_id=user.id, message=text))
                 db.session.commit()
         except Exception as exc:
-            log.exception("Could not forward support message")
-            await update.effective_message.reply_text(f"❌ Your support message could not be delivered. Please try again.\n\nReason: {str(exc)[:120]}", reply_markup=main_kb())
+            log.exception("Could not forward support message from user %s", uid)
+            await update.effective_message.reply_text(
+                "❌ Your support message could not be delivered. Please try again.\n\n"
+                "The BOT WORLD admin delivery settings may need attention.",
+                reply_markup=main_kb())
             return
         clear_flow(context)
         await update.effective_message.reply_text("✅ Your support message has been delivered to the BOT WORLD admin.", reply_markup=main_kb())
@@ -430,9 +458,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await send_support_to_owner(context, user, text, "BAN APPEAL")
                 db.session.add(Appeal(user_id=user.id, message=text, status="open"))
                 db.session.commit()
-        except Exception as exc:
-            log.exception("Could not forward appeal")
-            await update.effective_message.reply_text(f"❌ Your appeal could not be delivered. Please try again.\n\nReason: {str(exc)[:120]}")
+        except Exception:
+            log.exception("Could not forward appeal from user %s", uid)
+            await update.effective_message.reply_text(
+                "❌ Your appeal could not be delivered. Please try again. "
+                "The BOT WORLD admin delivery settings may need attention.")
             return
         clear_flow(context)
         await update.effective_message.reply_text("✅ Your appeal has been delivered for review.")
@@ -610,12 +640,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target_id = context.user_data.get("support_target_id")
         try:
             if not target_id:
-                raise RuntimeError("The reply recipient is missing. Tap Reply again.")
-            await context.bot.send_message(chat_id=target_id, text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}")
+                raise RuntimeError("The reply recipient is missing. Tap the inline Reply button again.")
+            sent = await context.bot.send_message(
+                chat_id=int(target_id),
+                text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}")
             clear_flow(context)
+            log.info("Admin reply delivered: owner=%s target=%s message=%s", uid, target_id, sent.message_id)
             await update.effective_message.reply_text("✅ Reply sent successfully.", reply_markup=admin_kb())
         except Exception as exc:
-            await update.effective_message.reply_text(f"Reply could not be delivered: {str(exc)[:140]}", reply_markup=admin_kb())
+            log.exception("Could not deliver admin reply to %s", target_id)
+            await update.effective_message.reply_text(
+                "❌ Reply could not be delivered. Check that the user has started BOT WORLD and has not blocked the bot.",
+                reply_markup=admin_kb())
         return
 
     if state == "broadcast_message":
