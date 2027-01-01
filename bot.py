@@ -3680,25 +3680,41 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not completion or completion.bot_id != record_id or completion.status != "pending":
                 completion = None
             if completion:
-                completion.status = "approved" if decision == "approve" else "rejected"
+                target_id, reward = int(completion.telegram_id), float(completion.reward or 0)
+        if not completion:
+            await q.message.reply_text("This request was already handled.")
+            return
+        if decision == "reject":
+            context.user_data["child_state"] = "task_decline_reason"
+            context.user_data["task_decline_completion_id"] = completion_id
+            context.user_data["task_decline_admin_chat_id"] = q.message.chat_id
+            context.user_data["task_decline_admin_message_id"] = q.message.message_id
+            context.user_data["task_decline_admin_caption"] = q.message.caption or "TASK APPROVAL REQUEST"
+            await q.message.reply_text("Enter a reason for declining this task.")
+            return
+        with flask_app.app_context():
+            completion = db.session.get(BotTaskCompletion, completion_id)
+            if not completion or completion.bot_id != record_id or completion.status != "pending":
+                completion = None
+            if completion:
+                completion.status = "approved"
                 user = db.session.get(BotUser, completion.bot_user_id)
-                if decision == "approve" and user:
+                if user:
                     user.balance = float(user.balance or 0) + float(completion.reward or 0)
-                    completion.approved_at = utcnow()
+                completion.approved_at = utcnow()
                 target_id, reward = int(completion.telegram_id), float(completion.reward or 0)
                 db.session.commit()
-            else:
-                target_id = None
         if not completion:
             await q.message.reply_text("This request was already handled.")
             return
         try:
-            await context.bot.send_message(target_id,
-                "✅ Task approved. Reward added: " + child_money(reward) if decision == "approve"
-                else "❌ Task not approved. Complete it and submit again.")
+            await context.bot.send_message(target_id, "✅ Task approved. Reward added: " + child_money(reward))
         except Exception:
             log.exception("Could not notify task submitter")
-        await q.edit_message_text("Task " + ("approved." if decision == "approve" else "rejected."))
+        try:
+            await q.edit_message_caption(caption=(q.message.caption or "TASK APPROVAL REQUEST") + "\n\n✅ STATUS: APPROVED", reply_markup=None)
+        except Exception:
+            await q.edit_message_text("Task approved.", reply_markup=None)
         return
 
     if data.startswith("user:taskopen:"):
@@ -3767,22 +3783,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if completion and completion.status == "pending":
             await q.answer("Your task is already awaiting approval.", show_alert=True)
             return
-        with flask_app.app_context():
-            completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
-            if not completion:
-                completion = BotTaskCompletion(bot_id=record_id, task_key=key, bot_user_id=user.id, telegram_id=uid, status="pending", reward=task.get("reward", 0))
-                db.session.add(completion)
-            else:
-                completion.status = "pending"
-                completion.reward = task.get("reward", 0)
-            db.session.commit()
-            completion_id = completion.id
-        await context.bot.send_message(child_admin_id(context),
-            f"📨 TASK APPROVAL REQUEST\n\nTask: {task.get('title', 'Task')}\nUser: {q.from_user.full_name}\nTelegram ID: {uid}",
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ Approve", callback_data=f"user:taskreview:{completion_id}:approve"),
-                InlineKeyboardButton("❌ Reject", callback_data=f"user:taskreview:{completion_id}:reject")]]))
-        await q.message.reply_text("📨 Your task has been submitted for approval.")
+        context.user_data["child_state"] = "task_submit_photo"
+        context.user_data["task_submit_key"] = key
+        await q.message.reply_text("📸 Send a photo or screenshot as proof that you completed this task. Your submission will be sent to the admin for approval.")
         return
 
     if data == "user:taskstatus":
@@ -4357,6 +4360,104 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+    if state == "task_submit_photo":
+        task_key = str(context.user_data.get("task_submit_key") or "")
+        if not update.effective_message.photo:
+            await update.effective_message.reply_text("Please send a photo or screenshot as proof. The task has not been submitted yet.")
+            return
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            task = next((t for t in child_all_tasks(settings) if str(t.get("key")) == task_key), None)
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=task_key, telegram_id=uid).first() if task else None
+            if not task or not user or (completion and completion.status in ("approved", "pending")):
+                task = None
+            else:
+                if not completion:
+                    completion = BotTaskCompletion(bot_id=record_id, task_key=task_key, bot_user_id=user.id, telegram_id=uid, status="pending", reward=task.get("reward", 0))
+                    db.session.add(completion)
+                else:
+                    completion.status = "pending"
+                    completion.reward = task.get("reward", 0)
+                db.session.commit()
+                completion_id = completion.id
+                title, reward = task.get("title", "Task"), task.get("reward", 0)
+        context.user_data.pop("child_state", None)
+        context.user_data.pop("task_submit_key", None)
+        if not task:
+            await update.effective_message.reply_text("This task is already approved, awaiting approval, or no longer available.")
+            return
+        caption = (
+            "📨 TASK APPROVAL REQUEST\n\n"
+            f"Task: {title}\n"
+            f"User: {update.effective_user.full_name}\n"
+            f"Username: @{update.effective_user.username if update.effective_user.username else 'Not set'}\n"
+            f"Telegram ID: {uid}\nReward: {child_money(reward)}"
+        )
+        try:
+            await context.bot.send_photo(
+                chat_id=owner_id, photo=update.effective_message.photo[-1].file_id, caption=caption,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("✅ Approve", callback_data=f"user:taskreview:{completion_id}:approve"),
+                    InlineKeyboardButton("❌ Decline", callback_data=f"user:taskreview:{completion_id}:reject")
+                ]])
+            )
+        except Exception:
+            log.exception("Could not deliver task proof to admin")
+            with flask_app.app_context():
+                failed = db.session.get(BotTaskCompletion, completion_id)
+                if failed and failed.status == "pending":
+                    failed.status = "rejected"
+                    db.session.commit()
+            await update.effective_message.reply_text("The proof could not be delivered to the admin. Please submit the task again.")
+            return
+        await update.effective_message.reply_text("📨 Your photo proof has been submitted. Please wait for the admin's decision.")
+        return
+
+    if state == "task_decline_reason":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        reason = text.strip()
+        if not reason:
+            await update.effective_message.reply_text("Enter a reason for declining this task.")
+            return
+        if len(reason) > 1000:
+            await update.effective_message.reply_text("Please keep the decline reason under 1000 characters.")
+            return
+        completion_id = context.user_data.get("task_decline_completion_id")
+        with flask_app.app_context():
+            completion = db.session.get(BotTaskCompletion, int(completion_id)) if completion_id else None
+            if not completion or completion.bot_id != record_id or completion.status != "pending":
+                completion = None
+            if completion:
+                completion.status = "rejected"
+                target_id = int(completion.telegram_id)
+                db.session.commit()
+        if not completion:
+            await update.effective_message.reply_text("This task request has already been handled.")
+        else:
+            try:
+                await context.bot.send_message(target_id, f"❌ Your task was declined.\nReason: {reason}\n\nYou can correct the issue and submit the task again.")
+            except Exception:
+                log.exception("Could not notify task submitter about decline")
+            admin_chat_id = context.user_data.get("task_decline_admin_chat_id")
+            admin_message_id = context.user_data.get("task_decline_admin_message_id")
+            original_caption = context.user_data.get("task_decline_admin_caption", "TASK APPROVAL REQUEST")
+            if admin_chat_id and admin_message_id:
+                try:
+                    await context.bot.edit_message_caption(
+                        chat_id=int(admin_chat_id), message_id=int(admin_message_id),
+                        caption=original_caption + f"\n\n❌ STATUS: DECLINED\nReason: {reason}",
+                        reply_markup=None
+                    )
+                except Exception as exc:
+                    log.warning("Could not update declined task review message: %s", str(exc)[:160])
+            await update.effective_message.reply_text("Task declined. The user can submit it again.")
+        for key_name in ("child_state", "task_decline_completion_id", "task_decline_admin_chat_id", "task_decline_admin_message_id", "task_decline_admin_caption"):
+            context.user_data.pop(key_name, None)
+        return
+
     if state == "withdrawal_decline_reason":
         if uid != owner_id:
             context.user_data.pop("child_state", None)
@@ -5366,15 +5467,16 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif text == "📋 Tasks":
         with flask_app.app_context():
-            tasks = child_all_tasks(child_settings(record_id))
+            all_tasks = child_all_tasks(child_settings(record_id))
             statuses = {row.task_key: row.status for row in BotTaskCompletion.query.filter_by(bot_id=record_id, telegram_id=uid).all()}
+            tasks = [task for task in all_tasks if statuses.get(str(task.get("key"))) != "approved"]
         if not tasks:
             await update.effective_message.reply_text("📋 AVAILABLE TASKS\n\nNo tasks are available right now.", reply_markup=child_user_keyboard())
         else:
             rows = []
             for task in tasks[:30]:
                 status = statuses.get(str(task.get("key")))
-                suffix = " ✅" if status == "approved" else " ⏳" if status == "pending" else ""
+                suffix = " ⏳" if status == "pending" else ""
                 rows.append([InlineKeyboardButton(str(task.get("title", "Task"))[:52] + suffix,
                                                   callback_data=f"user:taskopen:{task.get('key')}")])
             await update.effective_message.reply_text("📋 AVAILABLE TASKS", reply_markup=InlineKeyboardMarkup(rows))
