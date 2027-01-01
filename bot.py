@@ -1404,8 +1404,14 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         await update.effective_message.reply_text("⚠️ This bot is currently inactive.")
         return
     await update.effective_message.reply_text(
-        f"👑 {name.upper()} — ADMIN ACCESS\n\nBot: @{username}\n\n"
-        "Owner authorization verified. The admin panel is not included in this update."
+        f"👑 {name.upper()} — ADMIN PANEL\n\n"
+        f"Bot: @{username}\n\n"
+        "Choose an admin action below.",
+        reply_markup=ReplyKeyboardMarkup(
+            [["📢 Broadcast"], ["⬅️ User Menu"]],
+            resize_keyboard=True,
+            is_persistent=True
+        )
     )
 
 
@@ -1628,11 +1634,71 @@ async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_T
 async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
-    text = (update.effective_message.text or "").strip()
-    if not text:
-        return
+    text = (update.effective_message.text or update.effective_message.caption or "").strip()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = update.effective_user.id
+    owner_id = child_admin_id(context)
+    state = context.user_data.get("child_state")
+
+    if state == "admin_broadcast_message":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        context.user_data.pop("child_state", None)
+        with flask_app.app_context():
+            recipients = [
+                int(user.telegram_id)
+                for user in BotUser.query.filter_by(bot_id=record_id).all()
+                if int(user.telegram_id) != uid
+            ]
+        sent_count = 0
+        failed_count = 0
+        for recipient_id in recipients:
+            try:
+                await context.bot.copy_message(
+                    chat_id=recipient_id,
+                    from_chat_id=update.effective_message.chat_id,
+                    message_id=update.effective_message.message_id
+                )
+                sent_count += 1
+            except Exception as exc:
+                failed_count += 1
+                log.info("Broadcast delivery failed: bot=%s recipient=%s error=%s",
+                         record_id, recipient_id, str(exc)[:160])
+            await asyncio.sleep(0.05)
+        total = len(recipients)
+        await update.effective_message.reply_text(
+            "📢 BROADCAST STATISTICS\n\n"
+            f"👥 Total recipients: {total}\n"
+            f"✅ Successfully sent: {sent_count}\n"
+            f"❌ Failed: {failed_count}",
+            reply_markup=ReplyKeyboardMarkup(
+                [["📢 Broadcast"], ["⬅️ User Menu"]],
+                resize_keyboard=True,
+                is_persistent=True
+            )
+        )
+        return
+
+    if uid == owner_id and text == "📢 Broadcast":
+        context.user_data["child_state"] = "admin_broadcast_message"
+        await update.effective_message.reply_text(
+            "📢 BROADCAST\n\nSend the message or media you want to broadcast. "
+            "It will be copied to all users of this bot."
+        )
+        return
+
+    if uid == owner_id and text == "⬅️ User Menu":
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text(
+            "👤 User menu.",
+            reply_markup=child_user_keyboard()
+        )
+        return
+
+    if not text:
+        return
+
     menu_labels = {"👤 Account", "👥 Invite", "📋 Tasks", "🎁 Bonus", "🎟 Gift Code", "💸 Withdraw", "💬 Support", "📊 Statistics"}
     if text in menu_labels:
         context.user_data.pop("child_state", None)
@@ -1891,7 +1957,7 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
         child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
-        child.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, child_user_text))
+        child.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, child_user_text))
 
         initialized = False
         started = False
