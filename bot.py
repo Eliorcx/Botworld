@@ -1329,7 +1329,10 @@ async def resolve_child_admin_channel(bot, link):
         raise ValueError("Enter a public Telegram channel link, such as https://t.me/channelname.")
     chat = await bot.get_chat(chat_ref)
     me = await bot.get_me()
-    member = await bot.get_chat_member(chat_id=chat.id, user_id=me.id)
+    try:
+        member = await bot.get_chat_member(chat_id=chat.id, user_id=me.id)
+    except Exception as exc:
+        raise PermissionError("Please add this bot to the channel as an administrator, then try again.") from exc
     if member.status not in ("administrator", "creator"):
         raise PermissionError("Please make this bot an administrator in that channel, then try again.")
     return {
