@@ -1400,7 +1400,7 @@ async def child_whatsapp_prompt(target, context):
     ]
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:whatsapp_next")])
     await target.reply_text(
-        f"📱 WHATSAPP CHANNELS\\n\\nPlease join the WhatsApp channel(s) below.\\n\\n"
+        f"📱 WHATSAPP CHANNELS\n\nPlease join the WhatsApp channel(s) below.\n\n"
         f"Step {seen + 1} of {count}. Tap I've Joined to continue.",
         reply_markup=InlineKeyboardMarkup(rows),
         disable_web_page_preview=True
