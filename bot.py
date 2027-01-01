@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import secrets
 import logging
 from io import BytesIO
 import os
@@ -6,9 +8,9 @@ import re
 import uuid
 from types import SimpleNamespace
 from datetime import timedelta, timezone
-from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
+from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update, WebAppInfo
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotAdmin, AdminActionLog, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotAdmin, AdminActionLog, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, MiniAppVerificationSession, MINI_APP_URL, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -2294,6 +2296,70 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
     await child_join_prompt(update.effective_message, name, context)
 
 
+async def child_continue_after_join(message, context, telegram_user, referrer_id=None):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        verification_enabled = settings.get("verification_enabled", False) is True
+        allow_unverified = settings.get("allow_unverified_users", False) is True
+    if not verification_enabled:
+        await open_created_bot_menu(message, context, telegram_user, referrer_id)
+        return
+    ticket = secrets.token_urlsafe(32)
+    ticket_hash = hashlib.sha256(ticket.encode()).hexdigest()
+    with flask_app.app_context():
+        db.session.add(MiniAppVerificationSession(
+            ticket_hash=ticket_hash, bot_id=record_id,
+            telegram_id=int(telegram_user.id),
+            referrer_id=int(referrer_id) if referrer_id else None,
+            expires_at=utcnow() + timedelta(minutes=10)
+        ))
+        db.session.commit()
+    base_url = (MINI_APP_URL or "https://botworld.go.altare.global").strip().rstrip("/")
+    verify_url = base_url + "/miniapp/verify/" + ticket
+    rows = [[InlineKeyboardButton("🔐 Verify Your Account", web_app=WebAppInfo(url=verify_url))]]
+    if allow_unverified:
+        rows.append([InlineKeyboardButton("Continue as Unverified", callback_data="join:unverified")])
+    await message.reply_text(
+        "🔐 ACCOUNT VERIFICATION\n\n"
+        "Your required Telegram channel membership and WhatsApp channel appearances are complete. "
+        "Tap Verify Your Account to confirm the Telegram account that opened this bot. "
+        "The link expires in 10 minutes.",
+        reply_markup=InlineKeyboardMarkup(rows), disable_web_page_preview=True
+    )
+
+
+async def child_webapp_verified(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    telegram_user = update.effective_user
+    if not message or not telegram_user or not message.web_app_data:
+        return
+    ticket_hash = hashlib.sha256(str(message.web_app_data.data or "").encode()).hexdigest()
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    referrer_id = None
+    valid = False
+    with flask_app.app_context():
+        session = MiniAppVerificationSession.query.filter_by(
+            ticket_hash=ticket_hash, bot_id=record_id,
+            telegram_id=int(telegram_user.id)
+        ).with_for_update().first()
+        now = utcnow()
+        if session and session.verified_at and not session.completed_at and session.expires_at > now:
+            session.completed_at = now
+            referrer_id = session.referrer_id
+            db.session.commit()
+            valid = True
+    if not valid:
+        await message.reply_text("❌ Verification could not be confirmed. Return to the bot and request a new link.")
+        return
+    await open_created_bot_menu(message, context, telegram_user, referrer_id)
+    with flask_app.app_context():
+        user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(telegram_user.id)).first()
+        if user:
+            user.identity_verified = True
+            db.session.commit()
+
+
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -2302,6 +2368,32 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         lifecycle = premium_lifecycle_for_bot(record_id)
     if lifecycle.get("expired") and query.from_user.id != child_admin_id(context):
         await query.message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
+    if (query.data or "") == "join:unverified":
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            permitted = (settings.get("verification_enabled", False) is True
+                         and settings.get("allow_unverified_users", False) is True)
+        if not permitted:
+            await query.answer("Unverified access is disabled by this bot's owner.", show_alert=True)
+            return
+        ok, missing = await child_required_channels_ok(context.bot, record_id, query.from_user.id)
+        if not ok:
+            await child_join_prompt(
+                query.message, context.application.bot_data.get("botworld_name", "this bot"),
+                context, notice=f"❌ Membership not verified for {missing}. Please join the listed channels."
+            )
+            return
+        context.user_data.pop("pending_whatsapp_referrer_id", None)
+        context.user_data.pop("pending_referrer_id", None)
+        context.user_data.pop("whatsapp_prompt_seen", None)
+        await open_created_bot_menu(query.message, context, query.from_user, None)
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(query.from_user.id)).first()
+            if user:
+                user.identity_verified = False
+                user.referred_by = None
+                db.session.commit()
         return
     if (query.data or "") == "join:whatsapp_next":
         record_id = int(context.application.bot_data.get("botworld_record_id", 0))
@@ -2317,7 +2409,7 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 return
         context.user_data.pop("whatsapp_prompt_seen", None)
         referrer_id = context.user_data.pop("pending_whatsapp_referrer_id", None)
-        await open_created_bot_menu(query.message, context, query.from_user, referrer_id)
+        await child_continue_after_join(query.message, context, query.from_user, referrer_id)
         return
     telegram_user = query.from_user
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
@@ -2365,7 +2457,7 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if await child_whatsapp_prompt(query.message, context):
         context.user_data["pending_whatsapp_referrer_id"] = context.user_data.pop("pending_referrer_id", None)
         return
-    await open_created_bot_menu(
+    await child_continue_after_join(
         query.message, context, telegram_user,
         context.user_data.pop("pending_referrer_id", None)
     )
@@ -5073,6 +5165,7 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
         child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
+        child.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, child_webapp_verified))
         child.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, child_user_text))
 
         initialized = False
