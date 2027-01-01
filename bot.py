@@ -1306,7 +1306,7 @@ async def show_child_channel_settings(message, context):
         f"📢 Developer Channel: @Elior_updates",
         f"➕ Force Join Channels: {len(force)}",
         f"➕ Normal Channels: {len(normal)}",
-        f"💳 Payment Channel: {payment.get('title', 'Not set') if payment else 'Not set'}",
+        f"💳 Payment Channel: {'Payment Channel' if payment else 'Not set'}",
         f"📱 WhatsApp Channels: {len(whatsapp)}",
         f"🔢 WhatsApp Appearance Count: {appearance}",
     ]
@@ -1856,6 +1856,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 if 0 <= index < len(entries):
                     removed = entries.pop(index)
                     settings[key] = entries
+                    if kind == "whatsapp":
+                        settings.pop("whatsapp_appearance_count", None)
                     config.settings = settings
                     db.session.commit()
                     did_remove = True
@@ -2261,6 +2263,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.add(config)
             settings = dict(config.settings or {})
             if kind == "payment":
+                channel["title"] = "Payment Channel"
                 settings["payment_channel"] = channel
             else:
                 key = "force_join_channels" if kind == "force" else "normal_channels"
