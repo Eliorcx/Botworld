@@ -1897,7 +1897,7 @@ async def show_premium_return_prompt(message, context):
         "Your previous Premium configuration is available. "
         "Do you want to restore every saved setting from before Premium expired?",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Return Data", callback_data="user:premium_return:confirm"),
+            InlineKeyboardButton("✅ Return Data", callback_data="user:premium_return:ask"),
             InlineKeyboardButton("❌ Cancel", callback_data="user:premium_return:cancel")
         ]])
     )
@@ -1949,7 +1949,7 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         if telegram_user.id == child_admin_id(context) and owner_can_restore:
             await update.effective_message.reply_text(
                 PREMIUM_EXPIRED_NOTICE,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:confirm")]])
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")]])
             )
         else:
             await update.effective_message.reply_text(PREMIUM_EXPIRED_NOTICE)
@@ -2077,7 +2077,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
     ]
     if can_restore:
-        admin_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:confirm")])
+        admin_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
     await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
@@ -2128,6 +2128,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.answer("Only this bot's owner can return its data.", show_alert=True)
             return
+        if data == "user:premium_return:ask":
+            await show_premium_return_prompt(q.message, context)
+            return
         if data == "user:premium_return:cancel":
             await q.edit_message_text("Data recovery cancelled. Your Free-user settings remain active.")
             return
@@ -2159,17 +2162,24 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if data == "user:admin_home":
         if uid != child_admin_id(context):
             return
+        with flask_app.app_context():
+            lifecycle_home = premium_lifecycle_for_bot(record_id)
+            owner_home = User.query.filter_by(telegram_id=uid).first()
+            can_return_home = bool(owner_home and owner_home.is_premium and lifecycle_home.get("expired") and lifecycle_home.get("created_with_premium"))
+        admin_home_rows = [
+            [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+             InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
+             InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
+            [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"),
+             InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")],
+            [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
+        ]
+        if can_return_home:
+            admin_home_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
         await q.message.reply_text(
-            f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-                 InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
-                 InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-                [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"),
-                 InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")],
-                [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
-                ])
+            f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\\n\\nKindly choose what you'd like to change or edit.",
+            reply_markup=InlineKeyboardMarkup(admin_home_rows)
         )
         return
 
