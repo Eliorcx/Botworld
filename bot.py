@@ -1405,14 +1405,11 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         await update.effective_message.reply_text("⚠️ This bot is currently inactive.")
         return
     await update.effective_message.reply_text(
-        f"👑 {name.upper()} — ADMIN PANEL\n\n"
-        f"Bot: @{username}\n\n"
-        "Choose an admin action below.",
-        reply_markup=ReplyKeyboardMarkup(
-            [["📢 Broadcast"], ["⬅️ User Menu"]],
-            resize_keyboard=True,
-            is_persistent=True
-        )
+        f"👑 Welcome to the Admin Panel, @{username}!\n\n"
+        "Kindly choose what you'd like to change or edit.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast")
+        ]])
     )
 
 
@@ -1454,6 +1451,17 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
+
+    if data == "user:admin_broadcast":
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can use the admin panel.", show_alert=True)
+            return
+        context.user_data["child_state"] = "admin_broadcast_message"
+        await q.message.reply_text(
+            "📢 BROADCAST\n\nSend the message or media you want to broadcast. "
+            "It will be copied to all users of this bot."
+        )
+        return
 
     if data == "user:invite_stats":
         with flask_app.app_context():
@@ -1681,27 +1689,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"👥 Total recipients: {total}\n"
             f"✅ Successfully sent: {sent_count}\n"
             f"❌ Failed: {failed_count}",
-            reply_markup=ReplyKeyboardMarkup(
-                [["📢 Broadcast"], ["⬅️ User Menu"]],
-                resize_keyboard=True,
-                is_persistent=True
-            )
-        )
-        return
-
-    if uid == owner_id and text == "📢 Broadcast":
-        context.user_data["child_state"] = "admin_broadcast_message"
-        await update.effective_message.reply_text(
-            "📢 BROADCAST\n\nSend the message or media you want to broadcast. "
-            "It will be copied to all users of this bot."
-        )
-        return
-
-    if uid == owner_id and text == "⬅️ User Menu":
-        context.user_data.pop("child_state", None)
-        await update.effective_message.reply_text(
-            "👤 User menu.",
-            reply_markup=child_user_keyboard()
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast")
+            ]])
         )
         return
 
