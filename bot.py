@@ -1367,6 +1367,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = update.effective_user.id
+    menu_labels = {"👤 Account", "👥 Invite", "📋 Tasks", "🎁 Bonus", "🎟 Gift Code", "💸 Withdraw", "💬 Support", "📊 Statistics"}
+    if text in menu_labels:
+        context.user_data.pop("child_state", None)
+        context.user_data.pop("withdraw_account_pending", None)
+        context.user_data.pop("withdraw_preview", None)
+        context.user_data.pop("withdraw_account", None)
     state = context.user_data.get("child_state")
 
     if state == "withdraw_account":
@@ -1398,7 +1404,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             fee = max(0, float(settings.get("withdrawal_fee", 0) or 0))
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             balance = float(user.balance or 0) if user else 0
-        if not minimum or not maximum:
+        if minimum in (None, "", 0, "0") or maximum in (None, "", 0, "0") or float(minimum or 0) <= 0 or float(maximum or 0) <= 0:
             context.user_data.pop("child_state", None)
             context.user_data.pop("withdraw_account", None)
             await update.effective_message.reply_text(
