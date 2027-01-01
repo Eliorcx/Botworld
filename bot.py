@@ -451,12 +451,12 @@ async def show_inbox_item(bot, chat_id, item_id):
     labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
     stamp = snapshot["created_at"].strftime("%d %b %Y %H:%M UTC") if snapshot["created_at"] else "Time unavailable"
     body = (
-        f"📥 {labels.get(snapshot['category'], 'INBOX MESSAGE')}\\n\\n"
-        f"From: {snapshot['name']}\\n"
-        f"Username: @{snapshot['username'] or 'Not set'}\\n"
-        f"Special User ID: {snapshot['special_id']}\\n"
-        f"Telegram ID: {snapshot['user_id']}\\n"
-        f"Received: {stamp}\\n\\n"
+        f"📥 {labels.get(snapshot['category'], 'INBOX MESSAGE')}\n\n"
+        f"From: {snapshot['name']}\n"
+        f"Username: @{snapshot['username'] or 'Not set'}\n"
+        f"Special User ID: {snapshot['special_id']}\n"
+        f"Telegram ID: {snapshot['user_id']}\n"
+        f"Received: {stamp}\n\n"
         f"{snapshot['message']}"
     )
     keyboard = InlineKeyboardMarkup([[
