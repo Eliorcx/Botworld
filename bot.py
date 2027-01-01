@@ -172,7 +172,13 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
-    await update.effective_message.reply_text("👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.", reply_markup=admin_kb())
+    await update.effective_message.reply_text(
+        "👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("💰 Earning Settings", callback_data="earning:open")]
+        ])
+    )
+    await update.effective_message.reply_text("Use the admin menu below for the other controls.", reply_markup=admin_kb())
 
 def find_user(term):
     value = term.strip()
@@ -311,7 +317,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if data in ("earning:open", "earning:admin"):
             if data == "earning:admin":
-                await q.message.reply_text("👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.", reply_markup=admin_kb())
+                await q.message.reply_text(
+                    "👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("💰 Earning Settings", callback_data="earning:open")]
+                    ])
+                )
+                await q.message.reply_text("Use the admin menu below for the other controls.", reply_markup=admin_kb())
             else:
                 with flask_app.app_context():
                     await show_earning_settings(q.message)
