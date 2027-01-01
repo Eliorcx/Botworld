@@ -3513,7 +3513,14 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             try:
                 await send_withdrawal_status(context.bot, int(channel["chat_id"]), "paid", row, user, context)
             except Exception as exc:
-                log.warning("Could not send paid receipt to payment channel for withdrawal %s: %s", wid, str(exc)[:180])
+                log.exception("Could not send paid receipt to payment channel for withdrawal %s", wid)
+                try:
+                    await context.bot.send_message(
+                        chat_id=child_admin_id(context),
+                        text=f"⚠️ Withdrawal WD-{wid} was approved, but its paid receipt could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\n\nCheck that this bot is still an administrator in the channel and can post messages."
+                    )
+                except Exception:
+                    log.exception("Could not notify owner about failed payment-channel delivery for withdrawal %s", wid)
         if target_id:
             try:
                 if isinstance(channel, dict) and channel.get("chat_id"):
@@ -4254,6 +4261,21 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                         saved_request.admin_message_id = admin_notice.message_id
                         saved_request.admin_chat_id = admin_notice.chat_id
                         db.session.commit()
+                if payment_destination:
+                    try:
+                        await send_withdrawal_status(
+                            context.bot, payment_destination, "pending",
+                            created_withdrawal, created_user, context
+                        )
+                    except Exception as exc:
+                        log.exception("Could not send pending receipt to payment channel for withdrawal %s", request_id)
+                        try:
+                            await context.bot.send_message(
+                                chat_id=child_admin_id(context),
+                                text=f"⚠️ Withdrawal WD-{request_id} is awaiting your approval, but its pending notification could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\n\nCheck that this bot is still an administrator in the channel and can post messages."
+                            )
+                        except Exception:
+                            log.exception("Could not notify owner about failed pending payment-channel delivery for withdrawal %s", request_id)
             elif payment_destination:
                 await send_withdrawal_status(context.bot, payment_destination, "paid", created_withdrawal, created_user, context)
                 await context.bot.send_message(chat_id=uid, text="✅ Your withdrawal has been submitted for payment.")
@@ -4526,8 +4548,14 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         suffix="The withdrawal amount has been returned to the user's balance."
                     )
                 except Exception as exc:
-                    log.warning("Could not send rejected receipt to payment channel for withdrawal %s: %s",
-                                withdrawal_id, str(exc)[:180])
+                    log.exception("Could not send rejected receipt to payment channel for withdrawal %s", withdrawal_id)
+                    try:
+                        await context.bot.send_message(
+                            chat_id=child_admin_id(context),
+                            text=f"⚠️ Withdrawal WD-{withdrawal_id} was rejected, but its rejection receipt could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\n\nCheck that this bot is still an administrator in the channel and can post messages."
+                        )
+                    except Exception:
+                        log.exception("Could not notify owner about failed rejection-channel delivery for withdrawal %s", withdrawal_id)
             if target_id:
                 try:
                     notice = ("❌ Your withdrawal was declined. The amount has been returned to your balance. Reason: " + reason
