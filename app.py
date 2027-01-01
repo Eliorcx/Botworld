@@ -695,8 +695,11 @@ def initialize_database():
             for column_name, sql_type in columns.items():
                 if column_name not in existing:
                     with db.engine.begin() as connection:
+                        preparer = connection.dialect.identifier_preparer
+                        quoted_table = preparer.quote(table_name)
+                        quoted_column = preparer.quote(column_name)
                         connection.exec_driver_sql(
-                            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {sql_type}"
+                            f"ALTER TABLE {quoted_table} ADD COLUMN {quoted_column} {sql_type}"
                         )
     finally:
         if lock_cursor is not None:
