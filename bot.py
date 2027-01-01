@@ -2081,10 +2081,13 @@ async def child_join_prompt(target, name, context=None, notice=None):
     record_id = int(context.application.bot_data.get("botworld_record_id", 0)) if context else 0
     with flask_app.app_context():
         settings = child_settings(record_id) if record_id else {}
+        developer_required = bool(settings.get("developer_channel_enabled", True))
         force = settings.get("force_join_channels", []) or []
         normal = settings.get("normal_channels", []) or []
         payment = settings.get("payment_channel")
-    rows = [[InlineKeyboardButton("Developer Channel", url="https://t.me/Elior_updates")]]
+    rows = []
+    if developer_required:
+        rows.append([InlineKeyboardButton("Developer Channel", url="https://t.me/Elior_updates")])
     for channel in force:
         rows.append([InlineKeyboardButton(str(channel.get("title", "Required Channel"))[:64], url=channel["link"])])
     for channel in normal:
@@ -2092,7 +2095,8 @@ async def child_join_prompt(target, name, context=None, notice=None):
     if payment:
         rows.append([InlineKeyboardButton(str(payment.get("title", "Payment Channel"))[:64], url=payment["link"])])
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")])
-    text = f"👋 Welcome to {name}!\n\nPlease join the Developer Channel and all channels listed below, then tap I've Joined."
+    required_intro = "Please join the Developer Channel and all channels listed below, then tap I've Joined." if developer_required else "Please join all channels listed below, then tap I've Joined."
+    text = f"👋 Welcome to {name}!\n\n{required_intro}"
     if notice:
         text = notice + "\n\n" + text
     await target.reply_text(text, reply_markup=InlineKeyboardMarkup(rows))
@@ -2650,7 +2654,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         "created_bot_username": context.application.bot.username,
     }
     if not await verify_created_bot_member(relay_details):
-        await child_join_prompt(update.effective_message, context.application.bot_data.get("botworld_name", "this bot"))
+        await child_join_prompt(update.effective_message, context.application.bot_data.get("botworld_name", "this bot"), context)
         return
     if not child_admin_allowed(context, telegram_user.id, "__any__"):
         await update.effective_message.reply_text("⛔ This command is reserved for the bot owner and admins.")
