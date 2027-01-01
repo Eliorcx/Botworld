@@ -1680,6 +1680,7 @@ def child_admin_panel_keyboard(context, telegram_id):
     if owner or permissions.get("balance_settings"): controls.append(InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance"))
     if owner or permissions.get("withdrawal_settings"): controls.append(InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal"))
     if owner or permissions.get("configuration"): controls.append(InlineKeyboardButton("⚙️ Configuration", callback_data="user:admin_config"))
+    if owner: controls.append(InlineKeyboardButton("🛡️ Status Settings", callback_data="user:admin_status"))
     rows = [controls[i:i + 2] for i in range(0, len(controls), 2)]
     if owner:
         rows.append([InlineKeyboardButton("👥 Admin Management", callback_data="user:admin_manage:open")])
@@ -3613,6 +3614,80 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ Payment channel removed." if removed else "No payment channel is set.")
             await show_child_channel_settings(q.message, context)
             return
+    if data == "user:admin_status" or data.startswith("user:status:"):
+        if uid != child_admin_id(context):
+            await q.answer("Status Settings are available to this bot's owner only.", show_alert=True)
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+            protection_on = values.get("multi_account_protection", True) is not False
+            allow_unverified = values.get("allow_unverified_users", False) is True
+        if data == "user:admin_status":
+            await q.message.reply_text(
+                "🛡️ STATUS SETTINGS\n\n"
+                f"Multi-Account Protection: {'ON' if protection_on else 'OFF'}\n"
+                f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}\n\n"
+                "Protection uses Telegram identity validation and available abuse-risk signals. "
+                "Telegram does not expose the other accounts signed into the same Telegram app, "
+                "so account-switching cannot be detected with certainty. Suspected duplicates must "
+                "not be treated as proven solely from shared devices or networks.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🛡️ Turn Multi-Account Protection " + ("OFF" if protection_on else "ON"),
+                                          callback_data="user:status:protection:" + ("off" if protection_on else "on"))],
+                    [InlineKeyboardButton("Allow Unverified: " + ("YES" if allow_unverified else "NO"),
+                                          callback_data="user:status:unverified:toggle")],
+                    [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+                ])
+            )
+            return
+        parts = data.split(":")
+        if len(parts) == 4 and parts[2] == "protection" and parts[3] in ("on", "off"):
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                values = dict(config.settings or {})
+                values["multi_account_protection"] = parts[3] == "on"
+                config.settings = values
+                db.session.commit()
+        elif data == "user:status:unverified:toggle":
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                values = dict(config.settings or {})
+                values["allow_unverified_users"] = not bool(values.get("allow_unverified_users", False))
+                config.settings = values
+                db.session.commit()
+        else:
+            await q.answer("That Status Settings action is unavailable.", show_alert=True)
+            return
+        await q.message.reply_text("✅ Status Settings updated.")
+        # Re-open the panel so the owner sees the saved values and controls.
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+        protection_on = values.get("multi_account_protection", True) is not False
+        allow_unverified = values.get("allow_unverified_users", False) is True
+        await q.message.reply_text(
+            "🛡️ STATUS SETTINGS\n\n"
+            f"Multi-Account Protection: {'ON' if protection_on else 'OFF'}\n"
+            f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}\n\n"
+            "Telegram account-switching is not directly visible to bots. These controls govern "
+            "how the bot handles future risk signals; they do not guarantee detection of every duplicate.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🛡️ Turn Multi-Account Protection " + ("OFF" if protection_on else "ON"),
+                                      callback_data="user:status:protection:" + ("off" if protection_on else "on"))],
+                [InlineKeyboardButton("Allow Unverified: " + ("YES" if allow_unverified else "NO"),
+                                      callback_data="user:status:unverified:toggle")],
+                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+            ])
+        )
+        return
+
     if data == "user:admin_broadcast":
         if not child_admin_allowed(context, uid, child_admin_permission_for_callback(data)):
             await q.message.reply_text("⛔ Only the bot owner can use the admin panel.")
