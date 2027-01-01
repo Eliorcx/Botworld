@@ -2561,6 +2561,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if uid != child_admin_id(context) and runtime_settings.get("bot_active", True) is False:
         await q.message.reply_text("This bot is currently stopped by its owner.")
         return
+    if uid != child_admin_id(context) and runtime_settings.get("verification_enabled", False) is True and runtime_settings.get("allow_unverified_users", False) is not True:
+        with flask_app.app_context():
+            identity_user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+        if identity_user and not identity_user.identity_verified:
+            await q.message.reply_text("🔐 Account verification is required. Send /start and complete the verification step.")
+            return
     if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
         await q.message.reply_text("Withdrawals are currently turned off.")
         return
@@ -4097,8 +4103,18 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if uid != owner_id:
         with flask_app.app_context():
             runtime_settings = child_settings(record_id)
+            identity_user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            needs_verification = (
+                runtime_settings.get("verification_enabled", False) is True
+                and runtime_settings.get("allow_unverified_users", False) is not True
+                and identity_user is not None
+                and not identity_user.identity_verified
+            )
         if runtime_settings.get("bot_active", True) is False:
             await update.effective_message.reply_text("This bot is currently stopped by its owner.")
+            return
+        if needs_verification:
+            await update.effective_message.reply_text("🔐 Account verification is required. Send /start and complete the verification step.")
             return
     if not state:
         with flask_app.app_context():
