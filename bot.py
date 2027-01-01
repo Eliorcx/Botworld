@@ -1975,18 +1975,19 @@ def child_channel_link_ref(value):
     return None
 
 
-async def resolve_child_admin_channel(bot, link):
+async def resolve_child_admin_channel(bot, link, require_admin=True):
     chat_ref = child_channel_link_ref(link)
     if not chat_ref:
         raise ValueError("Enter a public Telegram channel link, such as https://t.me/channelname.")
     chat = await bot.get_chat(chat_ref)
-    me = await bot.get_me()
-    try:
-        member = await bot.get_chat_member(chat_id=chat.id, user_id=me.id)
-    except Exception as exc:
-        raise PermissionError("Please add this bot to the channel as an administrator, then try again.") from exc
-    if member.status not in ("administrator", "creator"):
-        raise PermissionError("Please make this bot an administrator in that channel, then try again.")
+    if require_admin:
+        me = await bot.get_me()
+        try:
+            member = await bot.get_chat_member(chat_id=chat.id, user_id=me.id)
+        except Exception as exc:
+            raise PermissionError("Please add this bot to the channel as an administrator, then try again.") from exc
+        if member.status not in ("administrator", "creator"):
+            raise PermissionError("Please make this bot an administrator in that channel, then try again.")
     return {
         "chat_id": int(chat.id),
         "title": str(chat.title or chat.username or chat_ref),
@@ -4955,7 +4956,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             if kind == "auto":
                 try:
-                    channel = await resolve_child_admin_channel(context.bot, text)
+                    channel = await resolve_child_admin_channel(context.bot, text, require_admin=(state != "channel_add_normal_link"))
                 except Exception as exc:
                     await update.effective_message.reply_text(f"❌ {str(exc)[:250]}")
                     return
@@ -5034,7 +5035,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data["pending_channel_title"] = text
         context.user_data["child_state"] = "channel_add_force_link" if state == "channel_add_force_title" else "channel_add_normal_link"
-        await update.effective_message.reply_text("Now enter the public Telegram channel link. The bot must be an administrator.")
+        await update.effective_message.reply_text("Now enter your Telegram channel link.")
         return
 
     if state in ("channel_add_force_link", "channel_add_normal_link", "channel_add_payment_link"):
