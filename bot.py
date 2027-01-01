@@ -1477,7 +1477,7 @@ def child_admin_permission_for_callback(data):
         return "earning_settings"
     if data.startswith("user:admin_font"):
         return "font_settings"
-    if data.startswith(("user:admin_tasks", "user:taskadmin:", "user:taskstatus")):
+    if data.startswith(("user:admin_tasks", "user:taskadmin:", "user:taskstatus", "user:taskreview:")):
         return "task_settings"
     if data.startswith(("user:admin_balance", "user:balance:")):
         return "balance_settings"
@@ -1583,6 +1583,7 @@ def child_admin_permission_keyboard(context, page):
                                       callback_data="user:admin_manage:perm_next" if page == "panel" else "user:admin_manage:perm_save")])
     if page == "channels":
         rows.append([InlineKeyboardButton("⬅️ Previous: Admin Panel", callback_data="user:admin_manage:perm_back")])
+    rows.append([InlineKeyboardButton("⬅️ Admin Management", callback_data="user:admin_manage:open")])
     return InlineKeyboardMarkup(rows)
 
 async def child_admin_log(context, telegram_id, action):
