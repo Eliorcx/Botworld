@@ -1311,7 +1311,7 @@ async def show_withdrawal_settings(message, context):
 def withdrawal_format_text(status, page, context):
     sample = {"name":"John Doe","user_id":"123456789","amount":"₦5,000.00","fee":"₦100.00",
       "net_amount":"₦4,900.00","wallet":"Bank Name, Account Number","date":"01 January 2027",
-      "created_by":context.application.bot_data.get("botworld_name","Created Bot"),
+      "created_by":"@Bot_worldx_bot",
       "transaction_id":"WD-10001","reason":"Invalid payment details"}
     return WITHDRAWAL_FORMATS[status][page].format(**sample)
 
@@ -1326,7 +1326,7 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
         amount=child_money(withdrawal.amount), fee=child_money(withdrawal.fee),
         net_amount=child_money(withdrawal.net_amount), wallet=withdrawal.account,
         date=created.strftime("%d %B %Y, %I:%M %p") if created else "Not available",
-        created_by=context.application.bot_data.get("botworld_name","Created Bot"),
+        created_by="@Bot_worldx_bot",
         transaction_id=f"WD-{withdrawal.id}", reason=reason)
 
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided"):
@@ -2463,10 +2463,39 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ "+status.title()+" withdrawal photo removed.")
             await show_withdrawal_settings(q.message,context); return
         if action=="format":
-            await q.message.reply_text("Pending Withdrawal Format\n\n"+withdrawal_format_text("pending",0,context)+"\n\nFormat 1 of 3",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("CHOOSE",callback_data="user:wd:choose:pending:0")],
-                    [InlineKeyboardButton("NEXT",callback_data="user:wd:page:pending:1")]])); return
+            rows = [
+                [InlineKeyboardButton("🟡 Set Pending Format",callback_data="user:wd:status:pending"),
+                 InlineKeyboardButton("🗑 Remove Pending Format",callback_data="user:wd:formatremove:pending")]
+            ]
+            if premium:
+                rows.extend([
+                    [InlineKeyboardButton("🟢 Set Paid Format",callback_data="user:wd:status:paid"),
+                     InlineKeyboardButton("🗑 Remove Paid Format",callback_data="user:wd:formatremove:paid")],
+                    [InlineKeyboardButton("🔴 Set Rejected Format",callback_data="user:wd:status:rejected"),
+                     InlineKeyboardButton("🗑 Remove Rejected Format",callback_data="user:wd:formatremove:rejected")]
+                ])
+            rows.append([InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")])
+            await q.message.reply_text(
+                "📝 WITHDRAWAL FORMAT SETTINGS\\n\\n"
+                "Choose the status format you want to configure.\\n\\n"
+                + ("💎 Premium: Pending, Paid and Rejected formats are available."
+                   if premium else "Free plan: only the Pending format is available."),
+                reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if action=="formatremove" and option in ("pending","paid","rejected"):
+            if option != "pending" and not premium:
+                await q.answer("Paid and Rejected formats are Premium features.",show_alert=True)
+                return
+            with flask_app.app_context():
+                config=BotConfiguration.query.filter_by(bot_id=record_id).first()
+                values=dict(config.settings or {}) if config else {}
+                values.pop("withdrawal_format_"+option,None)
+                if config:
+                    config.settings=values
+                    db.session.commit()
+            await q.message.reply_text("✅ "+option.title()+" withdrawal format reset to its default.")
+            await show_withdrawal_settings(q.message,context)
+            return
         if action=="status" and option in ("pending","paid","rejected"):
             if option!="pending" and not premium:
                 await q.answer("Paid and Rejected formats are Premium features.",show_alert=True); return
