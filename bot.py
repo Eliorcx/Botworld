@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, generate_special_id, encrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -760,10 +760,27 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.flush()
                 db.session.add(BotConfiguration(bot_id=item.id, settings={}))
                 db.session.commit()
+                connected_record_id = item.id
             except Exception as exc:
                 db.session.rollback()
                 await update.effective_message.reply_text(f"Could not connect this bot: {str(exc)[:180]}", reply_markup=main_kb())
                 return
+        try:
+            await start_managed_bot(connected_record_id)
+        except Exception as exc:
+            with flask_app.app_context():
+                failed_record = db.session.get(CreatedBot, connected_record_id)
+                if failed_record:
+                    failed_record.active = False
+                    db.session.commit()
+            await update.effective_message.reply_text(
+                "❌ Your BotFather token is valid, but BOT WORLD could not start the bot's live connection.\\n\\n"
+                f"Reason: {str(exc)[:180]}\\n\\n"
+                "Your bot has been saved as stopped. Please check the hosting logs or try connecting again.",
+                reply_markup=main_kb()
+            )
+            return
+
         created_at = item.created_at or utcnow()
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
@@ -1067,10 +1084,158 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(f"📢 BROADCAST COMPLETE\n\nSent: {sent_count}\nFailed: {failed}", reply_markup=admin_kb())
         return
 
+
+# --------------------------------------------------
+# CREATED BOT RUNTIME
+# --------------------------------------------------
+# Each connected bot runs its own Telegram polling application inside this
+# process. Tokens remain encrypted in PostgreSQL and are decrypted only
+# immediately before the child bot is started.
+MANAGED_BOTS = {}
+MANAGED_BOTS_LOCK = asyncio.Lock()
+
+
+async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    name = context.application.bot_data.get("botworld_name", "this bot")
+    await update.effective_message.reply_text(
+        f"👋 Welcome to {name}!\\n\\n"
+        "This bot is online and powered by BOT WORLD."
+    )
+
+
+async def managed_bot_help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "🤖 BOT HELP\\n\\n"
+        "/start — Open the welcome message\\n"
+        "/help — Show available commands\\n"
+        "/admin — Open the owner panel"
+    )
+
+
+async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    owner_id = int(context.application.bot_data.get("botworld_owner_id", 0))
+    if not update.effective_user or update.effective_user.id != owner_id:
+        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
+        return
+
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        record = db.session.get(CreatedBot, record_id)
+        is_active = bool(record and record.active and not record.deleted)
+        bot_name = record.name if record else context.application.bot_data.get("botworld_name", "Bot")
+        bot_username = record.username if record else ""
+    if not is_active:
+        await update.effective_message.reply_text("⚠️ This bot is currently inactive in BOT WORLD.")
+        return
+
+    await update.effective_message.reply_text(
+        f"👑 {bot_name.upper()} — ADMIN PANEL\\n\\n"
+        f"🤖 Bot: @{bot_username}\\n"
+        "🟢 Connection: Online\\n\\n"
+        "Your bot is connected and responding to Telegram commands.\\n"
+        "Use /start to view its welcome message or /help to view commands."
+    )
+
+
+async def start_managed_bot(record_id: int):
+    """Start one saved bot and return only after its polling loop is running."""
+    async with MANAGED_BOTS_LOCK:
+        existing = MANAGED_BOTS.get(int(record_id))
+        if existing:
+            updater = existing.updater
+            if updater and updater.running:
+                return existing
+
+        with flask_app.app_context():
+            record = db.session.get(CreatedBot, int(record_id))
+            if not record or record.deleted or not record.active:
+                raise RuntimeError("This bot is marked inactive or no longer exists.")
+            token = decrypt_token(record.encrypted_token)
+            owner = db.session.get(User, record.owner_id)
+            if not owner:
+                raise RuntimeError("The bot owner account could not be found.")
+            bot_name = record.name
+            owner_telegram_id = int(owner.telegram_id)
+
+        child = Application.builder().token(token).build()
+        child.bot_data["botworld_record_id"] = int(record_id)
+        child.bot_data["botworld_name"] = bot_name
+        child.bot_data["botworld_owner_id"] = owner_telegram_id
+        child.add_handler(CommandHandler("start", managed_bot_start_command))
+        child.add_handler(CommandHandler("help", managed_bot_help_command))
+        child.add_handler(CommandHandler("admin", managed_bot_admin_command))
+
+        initialized = False
+        started = False
+        try:
+            await child.initialize()
+            initialized = True
+            await child.start()
+            started = True
+            if not child.updater:
+                raise RuntimeError("Telegram polling is unavailable for this bot.")
+            await child.updater.start_polling(
+                drop_pending_updates=False,
+                allowed_updates=Update.ALL_TYPES
+            )
+            MANAGED_BOTS[int(record_id)] = child
+            log.info("Created bot is online: record=%s name=%s", record_id, bot_name)
+            return child
+        except Exception:
+            log.exception("Could not start created bot: record=%s", record_id)
+            if child.updater and child.updater.running:
+                try:
+                    await child.updater.stop()
+                except Exception:
+                    log.exception("Could not stop failed bot updater: record=%s", record_id)
+            if started:
+                try:
+                    await child.stop()
+                except Exception:
+                    log.exception("Could not stop failed bot application: record=%s", record_id)
+            if initialized:
+                try:
+                    await child.shutdown()
+                except Exception:
+                    log.exception("Could not shut down failed bot application: record=%s", record_id)
+            raise
+
+
+async def start_all_created_bots(application: Application):
+    """Restore every active connected bot after the BOT WORLD process starts."""
+    with flask_app.app_context():
+        record_ids = [
+            row.id for row in CreatedBot.query.filter_by(active=True, deleted=False)
+            .order_by(CreatedBot.id.asc()).all()
+        ]
+    for record_id in record_ids:
+        try:
+            await start_managed_bot(record_id)
+        except Exception as exc:
+            log.error("Saved bot %s could not be restored: %s", record_id, str(exc)[:240])
+
+
+async def stop_all_created_bots(application: Application):
+    """Stop child polling applications cleanly during a process shutdown."""
+    async with MANAGED_BOTS_LOCK:
+        running = list(MANAGED_BOTS.items())
+        MANAGED_BOTS.clear()
+    for record_id, child in running:
+        try:
+            if child.updater and child.updater.running:
+                await child.updater.stop()
+            if child.running:
+                await child.stop()
+            await child.shutdown()
+            log.info("Stopped created bot runtime: record=%s", record_id)
+        except Exception:
+            log.exception("Error while stopping created bot runtime: record=%s", record_id)
+
+
 def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN is required to run the BOT WORLD Creator Bot.")
-    application = Application.builder().token(TOKEN).build()
+    application = Application.builder().token(TOKEN).post_init(start_all_created_bots).post_shutdown(stop_all_created_bots).build()
     # Run ban enforcement before every command, text message, and callback.
     application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
