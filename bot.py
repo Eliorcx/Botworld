@@ -1273,6 +1273,20 @@ def child_task_settings_keyboard(premium):
     return InlineKeyboardMarkup(rows)
 
 
+async def show_child_balance_settings(target):
+    await target.reply_text(
+        "💰 BALANCE SETTINGS\\n\\nChoose an action:",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("➕ Add User Balance", callback_data="user:balance:add")],
+            [InlineKeyboardButton("➖ Deduct User Balance", callback_data="user:balance:deduct")],
+            [InlineKeyboardButton("🌐 Check Bot's Total Balance", callback_data="user:balance:total")],
+            [InlineKeyboardButton("🔎 Check User Balance", callback_data="user:balance:check")],
+            [InlineKeyboardButton("🧹 Clear Balance History", callback_data="user:balance:clear")],
+            [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+        ])
+    )
+
+
 async def show_child_task_settings(message, context):
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     owner_id = child_admin_id(context)
@@ -1904,7 +1918,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
                 [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
                  InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-                [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
+                [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"),
+                 InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")],
                 ])
         )
         return
@@ -2057,6 +2072,81 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ Gift code deleted." if removed else "This gift code was not found in this bot.")
             await show_child_gift_codes(q.message, record_id, 0)
             return
+        return
+
+    if data == "user:admin_balance":
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage balances.", show_alert=True)
+            return
+        context.user_data.pop("child_state", None)
+        await show_child_balance_settings(q.message)
+        return
+
+    if data.startswith("user:balance:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage balances.", show_alert=True)
+            return
+        parts = data.split(":")
+        action = parts[2] if len(parts) > 2 else ""
+        if action in ("add", "deduct"):
+            context.user_data["child_state"] = f"balance_{action}_user"
+            context.user_data.pop("balance_target_user_id", None)
+            await q.message.reply_text("Enter the Telegram user ID.")
+            return
+        if action == "check":
+            context.user_data["child_state"] = "balance_check_user"
+            await q.message.reply_text("Enter the user's Telegram ID.")
+            return
+        if action == "total":
+            from decimal import Decimal
+            with flask_app.app_context():
+                total = db.session.query(db.func.coalesce(db.func.sum(BotUser.balance), 0)).filter_by(bot_id=record_id).scalar()
+                users_count = BotUser.query.filter_by(bot_id=record_id).count()
+            await q.message.reply_text(
+                f"🌐 BOT TOTAL BALANCE\\n\\nTotal balance of all users: {child_money(total or Decimal('0'))}\\nRegistered users: {users_count}",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Balance Settings", callback_data="user:admin_balance")]])
+            )
+            return
+        if action == "clear":
+            await q.message.reply_text(
+                "⚠️ CLEAR ALL BALANCE HISTORY?\\n\\nThis will set every user's balance in this bot to zero and permanently delete all withdrawal records, including pending and completed withdrawals. User accounts and referral relationships will remain.\\n\\nYou must confirm twice before this happens.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Continue to First Confirmation", callback_data="user:balance:clear:step1")],
+                    [InlineKeyboardButton("Cancel", callback_data="user:admin_balance")]
+                ])
+            )
+            return
+        return
+
+    if data == "user:balance:clear:step1":
+        if uid != child_admin_id(context):
+            return
+        await q.message.reply_text(
+            "⚠️ FIRST CONFIRMATION\\n\\nEvery user's balance will be set to zero, and all withdrawal records for this bot will be deleted. This cannot be undone. Continue?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("Yes, Continue", callback_data="user:balance:clear:step2")],
+                [InlineKeyboardButton("Cancel", callback_data="user:admin_balance")]
+            ])
+        )
+        return
+
+    if data == "user:balance:clear:step2":
+        if uid != child_admin_id(context):
+            return
+        from decimal import Decimal
+        with flask_app.app_context():
+            users = BotUser.query.filter_by(bot_id=record_id).all()
+            for bot_user in users:
+                bot_user.balance = Decimal("0.00")
+            deleted_withdrawals = BotWithdrawal.query.filter_by(bot_id=record_id).delete(synchronize_session=False)
+            db.session.commit()
+        await q.message.reply_text(
+            "✅ BALANCE HISTORY CLEARED\\n\\n"
+            f"User balances reset: {len(users)}\\n"
+            f"Withdrawal records deleted: {deleted_withdrawals}\\n"
+            "User accounts and referral relationships were preserved.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Balance Settings", callback_data="user:admin_balance")]])
+        )
         return
 
     if data == "user:admin_tasks":
@@ -2797,6 +2887,90 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")],
                 ])
         )
+        return
+
+    if state in ("balance_add_user", "balance_deduct_user", "balance_check_user"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        if not re.fullmatch(r"\d{3,20}", text):
+            await update.effective_message.reply_text("Enter a valid Telegram user ID using digits only.")
+            return
+        with flask_app.app_context():
+            target = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(text)).first()
+            if not target:
+                await update.effective_message.reply_text("That user was not found in this created bot. Check the Telegram ID and try again.")
+                return
+            if state == "balance_check_user":
+                from decimal import Decimal
+                referrals = BotUser.query.filter_by(bot_id=record_id, referred_by=target.id).count()
+                withdrawals = BotWithdrawal.query.filter_by(bot_id=record_id, bot_user_id=target.id).all()
+                gross_withdrawn = sum((Decimal(str(w.amount or 0)) for w in withdrawals), Decimal("0"))
+                net_withdrawn = sum((Decimal(str(w.net_amount or 0)) for w in withdrawals if w.status == "approved"), Decimal("0"))
+                pending_withdrawals = sum(1 for w in withdrawals if w.status == "pending")
+                details = (
+                    "🔎 USER BALANCE DETAILS\\n\\n"
+                    f"Name: {target.first_name or 'Unknown'}\\nUsername: {'@' + target.username if target.username else 'Not set'}\\n"
+                    f"Telegram ID: {target.telegram_id}\\n"
+                    f"Balance: {child_money(target.balance or Decimal('0'))}\\n"
+                    f"Total referrals: {referrals}\\n"
+                    f"Total withdrawal requests: {len(withdrawals)}\\n"
+                    f"Pending withdrawals: {pending_withdrawals}\\n"
+                    f"Total withdrawal amount: {child_money(gross_withdrawn)}\\n"
+                    f"Net amount paid on approved withdrawals: {child_money(net_withdrawn)}"
+                )
+                context.user_data.pop("child_state", None)
+            else:
+                context.user_data["balance_target_user_id"] = target.id
+                context.user_data["child_state"] = "balance_add_amount" if state == "balance_add_user" else "balance_deduct_amount"
+                details = (
+                    f"User: {target.first_name or 'Unknown'} (ID: {target.telegram_id})\\n"
+                    f"Current balance: {child_money(target.balance or 0)}\\n\\n"
+                    + ("Enter the amount to add." if state == "balance_add_user" else "Enter the amount to deduct.")
+                )
+        await update.effective_message.reply_text(details)
+        if state == "balance_check_user":
+            await show_child_balance_settings(update.effective_message)
+        return
+
+    if state in ("balance_add_amount", "balance_deduct_amount"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("balance_target_user_id", None)
+            return
+        from decimal import Decimal, InvalidOperation
+        try:
+            amount = Decimal(text.replace(",", "").replace("₦", "").strip()).quantize(Decimal("0.01"))
+            if not amount.is_finite() or amount <= 0:
+                raise InvalidOperation()
+        except (InvalidOperation, ValueError):
+            await update.effective_message.reply_text("Enter a valid amount greater than zero.")
+            return
+        target_id = context.user_data.get("balance_target_user_id")
+        with flask_app.app_context():
+            target = db.session.get(BotUser, int(target_id)) if target_id else None
+            if not target or target.bot_id != record_id:
+                context.user_data.pop("child_state", None)
+                context.user_data.pop("balance_target_user_id", None)
+                await update.effective_message.reply_text("The selected user could not be found. Start again.")
+                return
+            current = Decimal(str(target.balance or 0))
+            if state == "balance_deduct_amount" and amount > current:
+                await update.effective_message.reply_text(
+                    f"❌ Insufficient balance.\\nCurrent balance: {child_money(current)}\\nMaximum you can deduct: {child_money(current)}. Enter a smaller amount."
+                )
+                return
+            target.balance = current + amount if state == "balance_add_amount" else current - amount
+            new_balance = target.balance
+            target_telegram_id = target.telegram_id
+            db.session.commit()
+        action_label = "added to" if state == "balance_add_amount" else "deducted from"
+        context.user_data.pop("child_state", None)
+        context.user_data.pop("balance_target_user_id", None)
+        await update.effective_message.reply_text(
+            f"✅ {child_money(amount)} {action_label} the user's balance.\\nUser ID: {target_telegram_id}\\nNew balance: {child_money(new_balance)}"
+        )
+        await show_child_balance_settings(update.effective_message)
         return
 
     if state and state.startswith("earning_set:"):
