@@ -46,7 +46,7 @@ def clear_flow(context):
 
 def banned_notice(reason=None):
     reason_text = (reason or "No reason was provided.").strip()
-    return f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\\n\\nReason: {reason_text}\\n\\nKindly request an appeal if you believe this is a mistake."
+    return f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\n\nReason: {reason_text}\n\nKindly request an appeal if you believe this is a mistake."
 
 async def send_banned_notice(message, reason=None):
     await message.reply_text("🚫 Your BOT WORLD account is banned. The main menu and all BOT WORLD features are unavailable.", reply_markup=ReplyKeyboardRemove())
@@ -172,12 +172,12 @@ async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
         while True:
             remaining = max(0, int((expiry - utcnow()).total_seconds()))
             if remaining <= 0:
-                await bot.edit_message_text("⏰ PREMIUM EXPIRED\\n\\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
+                await bot.edit_message_text("⏰ PREMIUM EXPIRED\n\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
                 return
             label = remaining_label(expiry)
             try:
                 await bot.edit_message_text(
-                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\\n\\nPremium is active for the selected user.\\nDuration: {duration_label}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: {label}",
+                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nPremium is active for the selected user.\nDuration: {duration_label}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
                     chat_id=chat_id, message_id=message_id)
             except Exception as exc:
                 if "message is not modified" not in str(exc).lower():
@@ -586,7 +586,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 task, countdown_chat_id, countdown_message_id = active_countdown
                 task.cancel()
                 try:
-                    await context.bot.edit_message_text("⏹ PREMIUM DISABLED\\n\\nPremium membership was disabled by the BOT WORLD owner. The countdown has stopped.", chat_id=countdown_chat_id, message_id=countdown_message_id)
+                    await context.bot.edit_message_text("⏹ PREMIUM DISABLED\n\nPremium membership was disabled by the BOT WORLD owner. The countdown has stopped.", chat_id=countdown_chat_id, message_id=countdown_message_id)
                 except Exception:
                     log.exception("Could not update disabled Premium countdown")
         await update.effective_message.reply_text(result, reply_markup=admin_kb())
@@ -618,12 +618,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if previous:
             previous[0].cancel()
             try:
-                await context.bot.edit_message_text("♻️ PREMIUM COUNTDOWN REPLACED\\n\\nA new Premium activation has replaced this countdown.", chat_id=previous[1], message_id=previous[2])
+                await context.bot.edit_message_text("♻️ PREMIUM COUNTDOWN REPLACED\n\nA new Premium activation has replaced this countdown.", chat_id=previous[1], message_id=previous[2])
             except Exception:
                 log.exception("Could not close previous Premium countdown")
         sent = await context.bot.send_message(
             chat_id=update.effective_chat.id,
-            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\\n\\nUser: {target.first_name or target.special_id} ({target.special_id})\\nDuration: {text}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: {remaining_label(expiry)}")
+            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\n\nUser: {target.first_name or target.special_id} ({target.special_id})\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
         task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
         countdowns[target.telegram_id] = (task, sent.chat_id, sent.message_id)
         return
