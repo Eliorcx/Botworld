@@ -3486,7 +3486,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(f"✅ WhatsApp appearance count set to {count}.", reply_markup=child_channel_settings_markup(record_id, owner_id))
         return
 
-    if not text:
+    if not text and not (state and state.startswith("withdrawal_photo_") and update.effective_message.photo):
         return
 
     menu_labels = {"👤 Account", "👥 Invite", "📋 Tasks", "🎁 Bonus", "🎟 Gift Code", "💸 Withdraw", "💬 Support", "📊 Statistics"}
