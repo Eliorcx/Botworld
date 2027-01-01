@@ -521,9 +521,6 @@ def miniapp_verify_api():
     now = datetime.now(timezone.utc)
     if not session or session.completed_at or session.expires_at <= now:
         return jsonify({"ok": False, "error": "This verification link has expired. Return to the bot for a new link."}), 410
-    if session.verified_at:
-        return jsonify({"ok": True, "message": "This Telegram account is already verified."}), 200
-
     bot_record = db.session.get(CreatedBot, session.bot_id)
     if not bot_record or bot_record.deleted:
         return jsonify({"ok": False, "error": "The created bot is no longer available."}), 404
@@ -543,8 +540,32 @@ def miniapp_verify_api():
         telegram_user = json.loads(parsed.get("user", "{}"))
         if int(telegram_user.get("id") or 0) != int(session.telegram_id):
             raise ValueError("This verification link belongs to a different Telegram account.")
+        query_id = parsed.get("query_id")
+        if not query_id:
+            raise ValueError("Telegram did not provide the Mini App return session. Open verification from the bot's inline button.")
+        telegram_request("answerWebAppQuery", child_token, {
+            "web_app_query_id": query_id,
+            "result": {
+                "type": "article",
+                "id": ticket[:60],
+                "title": "Account verified",
+                "input_message_content": {
+                    "message_text": "✅ Your Telegram account has been verified. Tap Continue to open the bot menu."
+                },
+                "reply_markup": {
+                    "inline_keyboard": [[{
+                        "text": "➡️ Continue to Bot",
+                        "callback_data": "join:verified:" + ticket
+                    }]]
+                }
+            }
+        })
     except (ValueError, TypeError, json.JSONDecodeError, InvalidToken, RuntimeError) as exc:
         return jsonify({"ok": False, "error": str(exc) or "Verification failed."}), 401
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Could not return Mini App verification result to Telegram")
+        return jsonify({"ok": False, "error": "Telegram could not receive the verification result. Please reopen the button."}), 502
 
     session.verified_at = now
     db.session.commit()
