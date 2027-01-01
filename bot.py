@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -1413,6 +1413,68 @@ async def child_whatsapp_prompt(target, context):
     return True
 
 
+async def child_security_membership_ok(bot, record_id, uid):
+    if not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
+        return False
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        required = list(settings.get("force_join_channels", []) or [])
+        if settings.get("payment_channel"):
+            required.append(settings["payment_channel"])
+    for channel in required:
+        try:
+            member = await bot.get_chat_member(chat_id=int(channel["chat_id"]), user_id=int(uid))
+            if member.status not in ("member", "administrator", "creator") and not (
+                member.status == "restricted" and bool(getattr(member, "is_member", False))
+            ):
+                return False
+        except Exception as exc:
+            log.warning("Channel Security check failed: bot=%s user=%s channel=%s error=%s",
+                        record_id, uid, channel.get("title"), str(exc)[:160])
+            return False
+    return True
+
+
+async def child_security_gate(update, context):
+    uid = update.effective_user.id if update.effective_user else 0
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        if not settings.get("channel_security_enabled"):
+            return False
+        user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+        if not user or not user.referred_by:
+            return False
+        user_id = user.id
+        record = ReferralSecurityRecord.query.filter_by(bot_id=record_id, invitee_id=user_id).first()
+        if not record:
+            return False
+        already_blocked = bool(record.deducted and not record.restored)
+    member_ok = await child_security_membership_ok(context.bot, record_id, uid)
+    if member_ok and not already_blocked:
+        return False
+    if not member_ok:
+        with flask_app.app_context():
+            record = ReferralSecurityRecord.query.filter_by(bot_id=record_id, invitee_id=user_id).with_for_update().first()
+            if record and not record.deducted:
+                inviter = db.session.get(BotUser, record.inviter_id)
+                if inviter:
+                    inviter.balance = max(0, float(inviter.balance or 0) - float(record.reward_amount or 0))
+                    record.deducted = True
+                    record.deducted_at = utcnow()
+            invitee = db.session.get(BotUser, user_id)
+            if invitee:
+                invitee.channel_verified = False
+            db.session.commit()
+    await child_join_prompt(
+        update.effective_message or update.callback_query.message,
+        context.application.bot_data.get("botworld_name", "this bot"),
+        context,
+        notice="🔒 CHANNEL SECURITY\n\nYou must rejoin ALL required channels to restore access."
+    )
+    return True
+
+
 async def open_created_bot_menu(message, context, telegram_user, referrer_id=None):
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     owner_id = child_admin_id(context)
@@ -1431,6 +1493,15 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
                 except (TypeError, ValueError):
                     referral_reward = 0.0
                 inviter.balance = float(inviter.balance or 0) + referral_reward
+                if settings.get("channel_security_enabled"):
+                    security_record = ReferralSecurityRecord.query.filter_by(
+                        bot_id=record_id, invitee_id=user.id
+                    ).first()
+                    if not security_record:
+                        db.session.add(ReferralSecurityRecord(
+                            bot_id=record_id, invitee_id=user.id, inviter_id=inviter.id,
+                            reward_amount=referral_reward
+                        ))
                 referral_inviter_id = inviter.telegram_id
                 db.session.commit()
                 inviter_name = inviter.first_name or "User"
@@ -1524,6 +1595,27 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "created_bot_username": context.application.bot.username,
     }
     ok, missing = await child_required_channels_ok(context.bot, record_id, telegram_user.id)
+    if ok:
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            if settings.get("channel_security_enabled"):
+                security_ok = await child_security_membership_ok(context.bot, record_id, telegram_user.id)
+                if not security_ok:
+                    ok, missing = False, "a protected channel"
+                else:
+                    invitee = BotUser.query.filter_by(bot_id=record_id, telegram_id=telegram_user.id).first()
+                    if invitee:
+                        security_record = ReferralSecurityRecord.query.filter_by(
+                            bot_id=record_id, invitee_id=invitee.id
+                        ).with_for_update().first()
+                        if security_record and security_record.deducted and not security_record.restored:
+                            inviter = db.session.get(BotUser, security_record.inviter_id)
+                            if inviter:
+                                inviter.balance = float(inviter.balance or 0) + float(security_record.reward_amount or 0)
+                            security_record.restored = True
+                            security_record.restored_at = utcnow()
+                        invitee.channel_verified = True
+                        db.session.commit()
     if not ok:
         await child_join_prompt(
             query.message,
@@ -1620,6 +1712,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
+
+    if data.startswith("user:") and await child_security_gate(update, context):
+        return
 
     if data == "user:admin_home":
         if uid != child_admin_id(context):
@@ -2061,6 +2156,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+
+    if await child_security_gate(update, context):
+        return
 
     if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
