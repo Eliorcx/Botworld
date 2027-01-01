@@ -1373,14 +1373,43 @@ def child_money(value):
 CHILD_CURRENCY_NAME = ContextVar("child_currency_name", default="Nigerian Naira")
 CHILD_CURRENCY_CODE = ContextVar("child_currency_code", default="NGN")
 
+def resolve_child_currency_name(currency_name):
+    cleaned = " ".join(str(currency_name or "").strip().lower().replace("_", " ").replace("-", " ").split())
+    aliases = {
+        "naira": "NGN", "nigerian naira": "NGN", "ngn": "NGN",
+        "dollar": "USD", "dollars": "USD", "us dollar": "USD", "usd": "USD", "united states dollar": "USD",
+        "usdt": "USDT", "tether": "USDT", "tether usd": "USDT", "tether us dollar": "USDT",
+        "pound": "GBP", "british pound": "GBP", "gbp": "GBP",
+        "euro": "EUR", "euros": "EUR", "eur": "EUR",
+        "cedi": "GHS", "ghanaian cedi": "GHS", "ghs": "GHS",
+        "kenyan shilling": "KES", "kes": "KES",
+        "rand": "ZAR", "south african rand": "ZAR", "zar": "ZAR",
+        "bitcoin": "BTC", "btc": "BTC",
+    }
+    code = aliases.get(cleaned)
+    if not code:
+        for known_code, (known_name, _) in CHILD_CURRENCIES.items():
+            if cleaned in {known_code.lower(), known_name.lower()}:
+                code = known_code
+                break
+    if code == "USDT":
+        return "Tether (USDT)", "USDT", "USDT"
+    if code == "BTC":
+        return "Bitcoin", "BTC", "₿"
+    if code in CHILD_CURRENCIES:
+        known_name, known_symbol = CHILD_CURRENCIES[code]
+        return known_name, code, known_symbol
+    display_name = " ".join(str(currency_name).strip().split())
+    return display_name, "CUSTOM", display_name
+
 def child_set_currency_context(record_id):
     with flask_app.app_context():
         settings = child_settings(record_id)
-    code = str(settings.get("currency_code", "NGN")).upper()
-    known_name, known_symbol = CHILD_CURRENCIES.get(code, CHILD_CURRENCIES["NGN"])
-    CHILD_CURRENCY_SYMBOL.set(str(settings.get("currency_symbol") or known_symbol))
-    CHILD_CURRENCY_NAME.set(str(settings.get("currency_name") or known_name))
-    CHILD_CURRENCY_CODE.set(code)
+    saved_name = str(settings.get("currency_name") or "Nigerian Naira")
+    resolved_name, resolved_code, resolved_symbol = resolve_child_currency_name(saved_name)
+    CHILD_CURRENCY_SYMBOL.set(resolved_symbol)
+    CHILD_CURRENCY_NAME.set(resolved_name)
+    CHILD_CURRENCY_CODE.set(resolved_code)
 
 
 EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage")
@@ -3081,9 +3110,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data["child_state"] = "earning_currency"
             await q.message.reply_text(
                 "💱 SET CURRENCY\n\n"
-                "Type the currency name, ISO code and symbol separated by |.\n"
-                "Example: Nigerian Naira | NGN | ₦\n\n"
-                "This currency will be used across this bot's balances, rewards, bonuses, gift codes, tasks, withdrawals, fees, account details and statistics."
+                "Type only the currency name.\n"
+                "Examples: Naira, Dollar, USDT, Euro, Bitcoin.\n\n"
+                "The bot will recognise known currencies and use their standard symbol. If it does not recognise the name, it will display the currency name itself."
             )
             return
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
@@ -4554,24 +4583,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
             context.user_data.pop("child_state", None)
             return
-        currency_parts = [part.strip() for part in text.split("|")]
-        if len(currency_parts) != 3:
+        currency_name = " ".join(text.strip().split())
+        if not 2 <= len(currency_name) <= 60 or any(ch in currency_name for ch in "|\\n\\r"):
             await update.effective_message.reply_text(
-                "Please use this format: Currency Name | ISO Code | Symbol\n"
-                "Example: Nigerian Naira | NGN | ₦"
+                "Enter only the currency name, for example Naira, Dollar, USDT, Euro or Bitcoin."
             )
             return
-        currency_name, currency_code, currency_symbol = currency_parts
-        if (not 2 <= len(currency_name) <= 60
-                or not re.fullmatch(r"[A-Za-z]{3}", currency_code)
-                or not 1 <= len(currency_symbol) <= 8
-                or any(ch.isdigit() for ch in currency_symbol)):
-            await update.effective_message.reply_text(
-                "Invalid currency details. Enter a currency name, a 3-letter ISO code and its symbol.\n"
-                "Example: Nigerian Naira | NGN | ₦"
-            )
-            return
-        currency_code = currency_code.upper()
+        resolved_name, currency_code, currency_symbol = resolve_child_currency_name(currency_name)
         with flask_app.app_context():
             config = BotConfiguration.query.filter_by(bot_id=record_id).first()
             if not config:
