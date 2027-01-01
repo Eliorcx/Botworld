@@ -44,6 +44,11 @@ def clear_flow(context):
                 "pending_admin_message", "broadcast_audience", "support_target_id"):
         context.user_data.pop(key, None)
 
+def appeal_markup():
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("📝 Request an Appeal", callback_data="appeal:start")
+    ]])
+
 def banned_notice(reason=None):
     reason_text = (reason or "No reason was provided.").strip()
     return f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\n\nReason: {reason_text}\n\nKindly request an appeal if you believe this is a mistake."
