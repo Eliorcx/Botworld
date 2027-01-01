@@ -65,6 +65,7 @@ class User(db.Model):
     username = db.Column(db.String(100))
     first_name = db.Column(db.String(150))
     banned = db.Column(db.Boolean, default=False, nullable=False)
+    ban_reason = db.Column(db.Text)
     premium_until = db.Column(db.DateTime(timezone=True))
     premium_activated_by = db.Column(db.BigInteger)
     created_at = db.Column(
@@ -684,6 +685,7 @@ def initialize_database():
         migrations = {
             "user": {
                 "banned": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "ban_reason": "TEXT",
                 "premium_activated_by": "BIGINT"
             },
             "created_bot": {
