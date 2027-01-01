@@ -1708,11 +1708,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Telegram ID: {uid}\n\n"
             f"💰 Balance: {balance}\n"
             f"👥 Total Invites: {invite_count}\n"
-            f"💸 Total Withdrawn: {child_money(withdrawn_total)}",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("👥 Invite Statistics", callback_data="user:invite_stats")],
-                [InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=invite_link))]
-            ])
+            f"💸 Total Withdrawn: {child_money(withdrawn_total)}"
         )
     elif text == "👥 Invite":
         with flask_app.app_context():
@@ -1724,10 +1720,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(
             "👥 YOUR INVITED USERS\n\n🚀 Invite more, earn more, withdraw more!\n\n"
             f"Total Invites: {count}\n\n"
+            f"Your Invite Link:\n{link}\n\n"
             + ("\n".join(names) if names else "You have not invited anyone yet."),
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))
-            ]]), disable_web_page_preview=True
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("👥 Invite Statistics", callback_data="user:invite_stats")],
+                [InlineKeyboardButton("🔗 Invite Link", url=link)],
+                [InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))]
+            ]), disable_web_page_preview=True
         )
     elif text == "📋 Tasks":
         with flask_app.app_context():
