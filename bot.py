@@ -11,6 +11,9 @@ from app import app as flask_app, db, User, CreatedBot, BotConfiguration, Suppor
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
+# Runtime registry and lock for child bots created through BOT WORLD.
+MANAGED_BOTS = {}
+MANAGED_BOTS_LOCK = asyncio.Lock()
 OWNER_ID = os.getenv("OWNER_TELEGRAM_ID", "").strip()
 CHANNELS = [
     ("Developer Updates", "@Elior_updates", "https://t.me/Elior_updates"),
