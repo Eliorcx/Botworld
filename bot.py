@@ -2677,6 +2677,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.answer("Configuration is available to Premium users only.", show_alert=True)
             return
         context.user_data["child_state"] = None
+        with flask_app.app_context():
+            main_menu_settings = child_settings(record_id)
+        await q.message.reply_text(
+            "↻ Your normal Main Menu is restored below.",
+            reply_markup=child_user_keyboard(main_menu_settings)
+        )
         await q.message.reply_text(
             "⚙️ CONFIGURATION\n\nWhat would you like to configure?",
             reply_markup=InlineKeyboardMarkup([
