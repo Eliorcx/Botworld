@@ -3115,12 +3115,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         if len(parts) == 4 and parts[2:] == ["currency", "set"]:
             context.user_data["child_state"] = "earning_currency"
-            await q.message.reply_text(
-                "💱 SET CURRENCY\n\n"
-                "Type only the currency name.\n"
-                "Examples: Naira, Dollar, USDT, Euro, Bitcoin.\n\n"
-                "The bot will recognise known currencies and use their standard symbol. If it does not recognise the name, it will display the currency name itself."
-            )
+            await q.message.reply_text("Kindly enter bot currency.")
             return
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
             key = parts[3]
@@ -4626,11 +4621,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.session.commit()
         context.user_data.pop("child_state", None)
         child_set_currency_context(record_id)
-        await update.effective_message.reply_text(
-            f"✅ Currency set to {resolved_name}.\n"
-            "The bot uses the recognised symbol where available; otherwise it displays the currency name."
-        )
-        await show_child_earning_settings(update.effective_message, record_id)
+        await update.effective_message.reply_text("Currency set successfully.")
         return
 
     if state and state.startswith("earning_set:"):
