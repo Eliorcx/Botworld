@@ -936,6 +936,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     clear_flow(context)
                     await update.effective_message.reply_text("This user does not have an active Premium subscription.", reply_markup=admin_kb())
                     return
+                # Preserve Premium-created bot settings before disabling Premium.
+                apply_premium_expiry_resets()
                 target.premium_until = None
                 target.premium_activated_by = None
                 disabled_target_id = target.telegram_id
@@ -1011,6 +1013,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 clear_flow(context)
                 await update.effective_message.reply_text("User not found.", reply_markup=admin_kb())
                 return
+            # Snapshot any expired Premium-created bots before renewing the owner.
+            apply_premium_expiry_resets()
             expiry = utcnow() + duration
             target.premium_until = expiry
             target.premium_activated_by = int(OWNER_ID)
@@ -1818,7 +1822,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
 
 
 PREMIUM_EXPIRED_NOTICE = (
-    "⚠️ YOUR BOT OWNER'S PREMIUM HAS EXPIRED.\\n\\n"
+    "⚠️ YOUR BOT OWNER'S PREMIUM HAS EXPIRED.\n\n"
     "This bot has been switched to normal Free-user settings. "
     "The previous Premium configuration is safely saved. "
     "The owner can reconfigure the bot with Free settings now, "
@@ -1893,7 +1897,7 @@ async def show_premium_return_prompt(message, context):
         await message.reply_text(PREMIUM_EXPIRED_NOTICE)
         return
     await message.reply_text(
-        "♻️ PREMIUM DATA RECOVERY\\n\\n"
+        "♻️ PREMIUM DATA RECOVERY\n\n"
         "Your previous Premium configuration is available. "
         "Do you want to restore every saved setting from before Premium expired?",
         reply_markup=InlineKeyboardMarkup([[
@@ -2178,7 +2182,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if can_return_home:
             admin_home_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
         await q.message.reply_text(
-            f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\\n\\nKindly choose what you'd like to change or edit.",
+            f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
             reply_markup=InlineKeyboardMarkup(admin_home_rows)
         )
         return
