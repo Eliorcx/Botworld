@@ -1424,7 +1424,7 @@ async def show_withdrawal_settings(message, context):
         premium = bool(owner and owner.is_premium)
     await message.reply_text(
         "💳 WITHDRAWAL SETTINGS\n\n"
-        f"Withdrawal: {'ON' if settings.get("withdrawal_enabled", True) is not False else 'OFF'}\n"
+        f"Withdrawal: {'ON' if settings.get('withdrawal_enabled', True) is not False else 'OFF'}\n"
         f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') or 'Not set'}",
@@ -2378,7 +2378,7 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             permitted = (settings.get("verification_enabled", False) is True
                          and settings.get("allow_unverified_users", False) is True)
         if not permitted:
-            await query.answer("Unverified access is disabled by this bot's owner.", show_alert=True)
+            await query.message.reply_text("Unverified access is disabled by this bot's owner.")
             return
         ok, missing = await child_required_channels_ok(context.bot, record_id, query.from_user.id)
         if not ok:
@@ -3754,7 +3754,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 values[key] = value
                 config.settings = values
                 db.session.commit()
-            await q.answer("Setting saved.")
             await q.message.reply_text(notice)
         elif data != "user:admin_status":
             await q.answer("That Status Settings action is unavailable.", show_alert=True)
