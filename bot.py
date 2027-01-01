@@ -563,8 +563,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 target.premium_until = None
                 target.premium_activated_by = None
                 disabled_target_id = target.telegram_id
-                result = "✅ Premium disabled successfully. The countdown has been stopped and this user will not receive a Premium expiry notice."
-                notice = None
+                result = "✅ Premium disabled successfully."
+                notice = "Your Premium has been disabled."
             elif state == "ban_user":
                 context.user_data["target_user_id"] = target.id
                 context.user_data["state"] = "ban_reason"
@@ -591,7 +591,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 task, countdown_chat_id, countdown_message_id = active_countdown
                 task.cancel()
                 try:
-                    await context.bot.edit_message_text("⏹ PREMIUM DISABLED\n\nPremium membership was disabled by the BOT WORLD owner. The countdown has stopped.", chat_id=countdown_chat_id, message_id=countdown_message_id)
+                    await context.bot.edit_message_text("Your Premium has been disabled.", chat_id=countdown_chat_id, message_id=countdown_message_id)
                 except Exception:
                     log.exception("Could not update disabled Premium countdown")
         await update.effective_message.reply_text(result, reply_markup=admin_kb())
