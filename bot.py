@@ -611,10 +611,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             expiry = utcnow() + duration
             target.premium_until = expiry
             target.premium_activated_by = int(OWNER_ID)
+            activation_target_id = target.telegram_id
+            activation_target_name = target.first_name or target.special_id
+            activation_target_special_id = target.special_id
             db.session.commit()
         clear_flow(context)
         countdowns = context.application.bot_data.setdefault("premium_countdowns", {})
-        previous = countdowns.pop(target.telegram_id, None)
+        previous = countdowns.pop(activation_target_id, None)
         if previous:
             previous[0].cancel()
             try:
@@ -623,9 +626,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 log.exception("Could not close previous Premium countdown")
         sent = await context.bot.send_message(
             chat_id=update.effective_chat.id,
-            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\n\nUser: {target.first_name or target.special_id} ({target.special_id})\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
+            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\n\nUser: {activation_target_name} ({activation_target_special_id})\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
         task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
-        countdowns[target.telegram_id] = (task, sent.chat_id, sent.message_id)
+        countdowns[activation_target_id] = (task, sent.chat_id, sent.message_id)
         return
 
     if state == "ban_reason":
