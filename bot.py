@@ -3,11 +3,12 @@ import logging
 from io import BytesIO
 import os
 import re
+import uuid
 from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -1252,6 +1253,45 @@ async def show_child_earning_settings(message, record_id):
         values = child_settings(record_id)
     await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
 
+def child_all_tasks(settings):
+    return list(settings.get("tasks", []) or []) + list(settings.get("auto_approve_tasks", []) or [])
+
+
+def child_task_settings_keyboard(premium):
+    rows = [
+        [InlineKeyboardButton("➕ Add Task", callback_data="user:taskadmin:add:normal"),
+         InlineKeyboardButton("➖ Remove Task", callback_data="user:taskadmin:remove:normal")],
+        [InlineKeyboardButton("📊 View Task Statistics", callback_data="user:taskadmin:stats")],
+        [InlineKeyboardButton("🧾 Set Task Before Withdrawal", callback_data="user:taskadmin:withdraw")],
+    ]
+    if premium:
+        rows.extend([
+            [InlineKeyboardButton("➕ Set Auto Approve Telegram Tasks", callback_data="user:taskadmin:add:auto")],
+            [InlineKeyboardButton("➖ Remove Auto Approve Telegram Tasks", callback_data="user:taskadmin:remove:auto")],
+        ])
+    rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def show_child_task_settings(message, context):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = child_admin_id(context)
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        owner = User.query.filter_by(telegram_id=owner_id).first()
+        premium = bool(owner and owner.is_premium)
+        tasks = list(settings.get("tasks", []) or [])
+        automatic = list(settings.get("auto_approve_tasks", []) or [])
+        enabled = bool(settings.get("task_before_withdrawal_enabled"))
+        required = int(settings.get("task_before_withdrawal_count", 0) or 0)
+    await message.reply_text(
+        "📋 TASK SETTINGS\n\n"
+        f"Normal Tasks: {len(tasks)}\nAuto Approve Telegram Tasks: {len(automatic)}\n"
+        f"Task Before Withdrawal: {'ON' if enabled else 'OFF'}"
+        + (f" ({required} approved tasks required)" if enabled else ""),
+        reply_markup=child_task_settings_keyboard(premium)
+    )
+
 
 async def show_child_gift_codes(message, record_id, page=0):
     size = 10
@@ -1863,6 +1903,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
                 [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"),
                  InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
+                [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
                 ])
         )
         return
@@ -2015,6 +2056,227 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ Gift code deleted." if removed else "This gift code was not found in this bot.")
             await show_child_gift_codes(q.message, record_id, 0)
             return
+        return
+
+    if data == "user:admin_tasks":
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage tasks.", show_alert=True)
+            return
+        context.user_data.pop("child_state", None)
+        await show_child_task_settings(q.message, context)
+        return
+
+    if data.startswith("user:taskadmin:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can manage tasks.", show_alert=True)
+            return
+        parts = data.split(":")
+        action = parts[2] if len(parts) > 2 else ""
+        kind = parts[3] if len(parts) > 3 else ""
+        if action == "add" and kind in ("normal", "auto"):
+            if kind == "auto":
+                with flask_app.app_context():
+                    owner = User.query.filter_by(telegram_id=uid).first()
+                    if not owner or not owner.is_premium:
+                        await q.answer("Auto-approve Telegram tasks are for Premium owners only.", show_alert=True)
+                        return
+            context.user_data["pending_task"] = {"kind": kind}
+            context.user_data["child_state"] = f"task_add_{kind}_title"
+            await q.message.reply_text("Enter the task title.")
+            return
+        if action == "remove" and kind in ("normal", "auto"):
+            if kind == "auto":
+                with flask_app.app_context():
+                    owner = User.query.filter_by(telegram_id=uid).first()
+                    if not owner or not owner.is_premium:
+                        await q.answer("Auto-approve Telegram tasks are for Premium owners only.", show_alert=True)
+                        return
+            with flask_app.app_context():
+                tasks = list(child_settings(record_id).get("tasks" if kind == "normal" else "auto_approve_tasks", []) or [])
+            if not tasks:
+                await q.message.reply_text("No tasks are available to remove.")
+                return
+            rows = [[InlineKeyboardButton("🗑 " + str(t.get("title", "Task"))[:48],
+                     callback_data=f"user:taskadmin:delete:{kind}:{t.get('key','')}")] for t in tasks[:40]]
+            rows.append([InlineKeyboardButton("⬅️ Task Settings", callback_data="user:admin_tasks")])
+            await q.message.reply_text("Select a task to remove:", reply_markup=InlineKeyboardMarkup(rows))
+            return
+        if action == "delete" and kind in ("normal", "auto") and len(parts) == 5:
+            key = parts[4]
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                settings = dict(config.settings or {}) if config else {}
+                field = "tasks" if kind == "normal" else "auto_approve_tasks"
+                before = list(settings.get(field, []) or [])
+                settings[field] = [t for t in before if str(t.get("key")) != key]
+                removed = len(before) != len(settings[field])
+                if config:
+                    config.settings = settings
+                    db.session.commit()
+            await q.message.reply_text("✅ Task removed." if removed else "Task not found.")
+            await show_child_task_settings(q.message, context)
+            return
+        if action == "stats":
+            with flask_app.app_context():
+                tasks = child_all_tasks(child_settings(record_id))
+                counts = {str(t.get("key")): BotTaskCompletion.query.filter_by(
+                    bot_id=record_id, task_key=str(t.get("key")), status="approved").count() for t in tasks}
+            if not tasks:
+                await q.message.reply_text("📊 TASK STATISTICS\n\nNo tasks have been added.")
+            else:
+                lines = ["📊 TASK STATISTICS", ""]
+                lines.extend(f"{t.get('title', 'Task')} = {counts.get(str(t.get('key')), 0)}" for t in tasks)
+                await q.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⬅️ Task Settings", callback_data="user:admin_tasks")]]))
+            return
+        if action == "withdraw":
+            with flask_app.app_context():
+                enabled = bool(child_settings(record_id).get("task_before_withdrawal_enabled"))
+            if enabled:
+                await q.message.reply_text("Task Before Withdrawal is ON.", reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔴 Disable", callback_data="user:taskadmin:withdraw:off")],
+                    [InlineKeyboardButton("⬅️ Task Settings", callback_data="user:admin_tasks")]]))
+            else:
+                await q.message.reply_text("Task Before Withdrawal is OFF.", reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🟢 Enable", callback_data="user:taskadmin:withdraw:on")],
+                    [InlineKeyboardButton("⬅️ Task Settings", callback_data="user:admin_tasks")]]))
+            return
+        if action == "withdraw" and kind == "on":
+            context.user_data["child_state"] = "task_withdrawal_count"
+            await q.message.reply_text("Enter the number of approved tasks required before withdrawal. Enter a number from 1 up to the number of available tasks.")
+            return
+        if action == "withdraw" and kind == "off":
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if config:
+                    settings = dict(config.settings or {})
+                    settings["task_before_withdrawal_enabled"] = False
+                    config.settings = settings
+                    db.session.commit()
+            await q.message.reply_text("✅ Task Before Withdrawal disabled.")
+            await show_child_task_settings(q.message, context)
+            return
+
+    if data.startswith("user:taskreview:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only the bot owner can approve tasks.", show_alert=True)
+            return
+        parts = data.split(":")
+        if len(parts) != 4 or not parts[2].isdigit() or parts[3] not in ("approve", "reject"):
+            return
+        completion_id, decision = int(parts[2]), parts[3]
+        with flask_app.app_context():
+            completion = db.session.get(BotTaskCompletion, completion_id)
+            if not completion or completion.bot_id != record_id or completion.status != "pending":
+                completion = None
+            if completion:
+                completion.status = "approved" if decision == "approve" else "rejected"
+                user = db.session.get(BotUser, completion.bot_user_id)
+                if decision == "approve" and user:
+                    user.balance = float(user.balance or 0) + float(completion.reward or 0)
+                    completion.approved_at = utcnow()
+                target_id, reward = int(completion.telegram_id), float(completion.reward or 0)
+                db.session.commit()
+            else:
+                target_id = None
+        if not completion:
+            await q.message.reply_text("This request was already handled.")
+            return
+        try:
+            await context.bot.send_message(target_id,
+                "✅ Task approved. Reward added: " + child_money(reward) if decision == "approve"
+                else "❌ Task not approved. Complete it and submit again.")
+        except Exception:
+            log.exception("Could not notify task submitter")
+        await q.edit_message_text("Task " + ("approved." if decision == "approve" else "rejected."))
+        return
+
+    if data.startswith("user:taskopen:"):
+        key = data.split(":", 2)[2]
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            task = next((t for t in child_all_tasks(settings) if str(t.get("key")) == key), None)
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
+        if not task or not user:
+            await q.message.reply_text("This task is no longer available.")
+            return
+        status = completion.status if completion else "not_started"
+        rows = []
+        link = str(task.get("link", ""))
+        if link.startswith(("https://", "http://")):
+            rows.append([InlineKeyboardButton("Open Task", url=link)])
+        if status == "approved":
+            rows.append([InlineKeyboardButton("✅ Approved", callback_data="user:taskstatus")])
+        elif status == "pending":
+            rows.append([InlineKeyboardButton("⏳ Awaiting Approval", callback_data="user:taskstatus")])
+        else:
+            rows.append([InlineKeyboardButton("✅ I've Joined" if task.get("kind") == "auto" else "📨 Submit for Approval",
+                                               callback_data=f"user:taskdone:{key}")])
+        await q.message.reply_text(
+            f"📋 {task.get('title', 'Task')}\n\n{str(task.get('description', ''))[:2500]}\n\nReward: {child_money(task.get('reward', 0))}",
+            reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("user:taskdone:"):
+        key = data.split(":", 2)[2]
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            task = next((t for t in child_all_tasks(settings) if str(t.get("key")) == key), None)
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
+        if not task or not user:
+            await q.message.reply_text("This task is no longer available.")
+            return
+        if completion and completion.status == "approved":
+            await q.answer("This task is already approved.", show_alert=True)
+            return
+        if task.get("kind") == "auto":
+            try:
+                member = await context.bot.get_chat_member(chat_id=int(task.get("chat_id")), user_id=uid)
+                member_ok = member.status in ("member", "administrator", "creator") or (member.status == "restricted" and bool(getattr(member, "is_member", False)))
+            except Exception:
+                member_ok = False
+            if not member_ok:
+                await q.message.reply_text("Membership not detected. Join the channel, then tap I've Joined.")
+                return
+            with flask_app.app_context():
+                completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
+                if not completion:
+                    completion = BotTaskCompletion(bot_id=record_id, task_key=key, bot_user_id=user.id, telegram_id=uid, status="approved", reward=task.get("reward", 0))
+                    db.session.add(completion)
+                    user.balance = float(user.balance or 0) + float(task.get("reward", 0) or 0)
+                elif completion.status != "approved":
+                    completion.status = "approved"
+                    completion.reward = task.get("reward", 0)
+                    completion.approved_at = utcnow()
+                    user.balance = float(user.balance or 0) + float(task.get("reward", 0) or 0)
+                db.session.commit()
+            await q.message.reply_text("✅ Telegram task approved automatically. Reward added: " + child_money(task.get("reward", 0)))
+            return
+        if completion and completion.status == "pending":
+            await q.answer("Your task is already awaiting approval.", show_alert=True)
+            return
+        with flask_app.app_context():
+            completion = BotTaskCompletion.query.filter_by(bot_id=record_id, task_key=key, telegram_id=uid).first()
+            if not completion:
+                completion = BotTaskCompletion(bot_id=record_id, task_key=key, bot_user_id=user.id, telegram_id=uid, status="pending", reward=task.get("reward", 0))
+                db.session.add(completion)
+            else:
+                completion.status = "pending"
+                completion.reward = task.get("reward", 0)
+            db.session.commit()
+            completion_id = completion.id
+        await context.bot.send_message(child_admin_id(context),
+            f"📨 TASK APPROVAL REQUEST\n\nTask: {task.get('title', 'Task')}\nUser: {q.from_user.full_name}\nTelegram ID: {uid}",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ Approve", callback_data=f"user:taskreview:{completion_id}:approve"),
+                InlineKeyboardButton("❌ Reject", callback_data=f"user:taskreview:{completion_id}:reject")]]))
+        await q.message.reply_text("📨 Your task has been submitted for approval.")
+        return
+
+    if data == "user:taskstatus":
+        await q.answer("Your task status is shown on its task details.", show_alert=True)
         return
 
     if data == "user:admin_channels":
@@ -2629,6 +2891,105 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_child_earning_settings(update.effective_message, record_id)
         return
 
+    if state and state.startswith("task_add_"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("pending_task", None)
+            return
+        pending = dict(context.user_data.get("pending_task") or {})
+        kind = pending.get("kind")
+        if state.endswith("_title"):
+            if not text or len(text) > 120:
+                await update.effective_message.reply_text("Enter a task title up to 120 characters.")
+                return
+            pending["title"] = text
+            context.user_data["pending_task"] = pending
+            context.user_data["child_state"] = state.replace("_title", "_description")
+            await update.effective_message.reply_text("Enter the task description.")
+            return
+        if state.endswith("_description"):
+            if not text or len(text) > 2500:
+                await update.effective_message.reply_text("Enter a description up to 2,500 characters.")
+                return
+            pending["description"] = text
+            context.user_data["pending_task"] = pending
+            context.user_data["child_state"] = state.replace("_description", "_link")
+            await update.effective_message.reply_text("Enter the task link. For auto-approve tasks, the bot must be an administrator of that Telegram channel.")
+            return
+        if state.endswith("_link"):
+            if not re.match(r"^https?://", text, re.I):
+                await update.effective_message.reply_text("Enter a valid link beginning with https:// or http://.")
+                return
+            if kind == "auto":
+                try:
+                    channel = await resolve_child_admin_channel(context.bot, text)
+                except Exception as exc:
+                    await update.effective_message.reply_text(f"❌ {str(exc)[:250]}")
+                    return
+                pending.update({"link": channel["link"], "chat_id": int(channel["chat_id"])})
+            else:
+                pending["link"] = text
+            context.user_data["pending_task"] = pending
+            context.user_data["child_state"] = f"task_add_{kind}_reward"
+            await update.effective_message.reply_text("Enter the task reward amount. Enter 0 for no reward.")
+            return
+        if state.endswith("_reward"):
+            try:
+                reward = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
+                if reward < 0 or reward >= 1000000000000:
+                    raise ValueError()
+            except ValueError:
+                await update.effective_message.reply_text("Enter a valid reward amount (0 or greater).")
+                return
+            pending.update({"reward": reward, "key": uuid.uuid4().hex[:16], "kind": kind})
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                settings = dict(config.settings or {})
+                field = "tasks" if kind == "normal" else "auto_approve_tasks"
+                tasks = list(settings.get(field, []) or [])
+                tasks.append(pending)
+                settings[field] = tasks
+                config.settings = settings
+                db.session.commit()
+            context.user_data.pop("child_state", None)
+            context.user_data.pop("pending_task", None)
+            await update.effective_message.reply_text("✅ Task added successfully.")
+            await show_child_task_settings(update.effective_message, context)
+            return
+
+    if state == "task_withdrawal_count":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        try:
+            required = int(text)
+        except ValueError:
+            await update.effective_message.reply_text("Enter a whole number greater than zero.")
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            settings = dict(config.settings or {}) if config else {}
+            available = len(child_all_tasks(settings))
+        if required < 1 or required > available:
+            await update.effective_message.reply_text(f"Enter a number from 1 to {available}. The requirement cannot exceed the number of available tasks.")
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            settings.update({"task_before_withdrawal_enabled": True, "task_before_withdrawal_count": required})
+            config.settings = settings
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text(f"✅ Task Before Withdrawal enabled. Users must complete {required} approved task(s).")
+        await show_child_task_settings(update.effective_message, context)
+        return
+
     if state in ("channel_add_force_title", "channel_add_normal_title"):
         if uid != owner_id:
             context.user_data.pop("child_state", None)
@@ -2930,13 +3291,17 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif text == "📋 Tasks":
         with flask_app.app_context():
-            tasks = child_settings(record_id).get("tasks", []) or []
+            tasks = child_all_tasks(child_settings(record_id))
+            statuses = {row.task_key: row.status for row in BotTaskCompletion.query.filter_by(bot_id=record_id, telegram_id=uid).all()}
         if not tasks:
-            await update.effective_message.reply_text("📋 AVAILABLE TASKS\n\nNo tasks are available right now. Task rewards default to 0.", reply_markup=child_user_keyboard())
+            await update.effective_message.reply_text("📋 AVAILABLE TASKS\n\nNo tasks are available right now.", reply_markup=child_user_keyboard())
         else:
-            tasks = tasks[:30]
-            context.application.bot_data["user_tasks"] = tasks
-            rows = [[InlineKeyboardButton(str(task.get("title", f"Task {i+1}"))[:60], callback_data=f"user:task:{i}")] for i, task in enumerate(tasks)]
+            rows = []
+            for task in tasks[:30]:
+                status = statuses.get(str(task.get("key")))
+                suffix = " ✅" if status == "approved" else " ⏳" if status == "pending" else ""
+                rows.append([InlineKeyboardButton(str(task.get("title", "Task"))[:52] + suffix,
+                                                  callback_data=f"user:taskopen:{task.get('key')}")])
             await update.effective_message.reply_text("📋 AVAILABLE TASKS", reply_markup=InlineKeyboardMarkup(rows))
     elif text == "🎁 Bonus":
         with flask_app.app_context():
@@ -2969,6 +3334,16 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             payment_channel = settings.get("payment_channel")
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             saved = user.saved_withdrawal_account if user else None
+            gate_enabled = bool(settings.get("task_before_withdrawal_enabled"))
+            required_tasks = int(settings.get("task_before_withdrawal_count", 0) or 0)
+            approved_tasks = BotTaskCompletion.query.filter_by(bot_id=record_id, telegram_id=uid, status="approved").count()
+        if gate_enabled and approved_tasks < required_tasks:
+            await update.effective_message.reply_text(
+                f"📋 TASK REQUIREMENT BEFORE WITHDRAWAL\n\nTask Level: {approved_tasks}/{required_tasks}\n"
+                f"Approved Tasks: {approved_tasks} out of {required_tasks}\n\n"
+                "Complete and get approval for the required tasks before requesting a withdrawal.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📋 View Tasks", callback_data="user:menu:tasks")]]))
+            return
         if not payment_channel:
             await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
             return
