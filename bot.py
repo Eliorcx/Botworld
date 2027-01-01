@@ -1889,7 +1889,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             config.settings = settings
             db.session.commit()
         await q.message.reply_text(
-            f"✅ Main menu style set to {style.title()}.\\n\\n"
+            f"✅ Main menu style set to {style.title()}.\n\n"
             + ("Account details will appear inside the welcome message, and Refresh is available in the inline menu." if style == "inline" else "Account will appear as a separate keypad button."),
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("🔤 Font Settings", callback_data="user:admin_font"),
