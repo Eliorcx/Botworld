@@ -13,7 +13,7 @@ TOKEN = os.getenv("BOT_TOKEN", "").strip()
 OWNER_ID = os.getenv("OWNER_TELEGRAM_ID", "").strip()
 CHANNELS = [
     ("Developer Updates", "@Elior_updates", "https://t.me/Elior_updates"),
-    ("Official Channel", "@Bot_world_officials", "https://t.me/Bot_world_officials"),
+    ("BOT WORLD Official Channel", "@botworld_official", "https://t.me/botworld_official"),
 ]
 MAIN_MENU = [
     [("👤 My Account", "menu:account"), ("🤖 Create Bot", "menu:create")],
