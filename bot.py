@@ -2477,7 +2477,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             rows.append([InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")])
             await q.message.reply_text(
                 "📝 WITHDRAWAL FORMAT SETTINGS\n\n"
-                "Choose the status format you want to configure.\\n\\n"
+                "Choose the status format you want to configure.\n\n"
                 + ("💎 Premium: Pending, Paid and Rejected formats are available."
                    if premium else "Free plan: only the Pending format is available."),
                 reply_markup=InlineKeyboardMarkup(rows))
