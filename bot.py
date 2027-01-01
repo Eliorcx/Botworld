@@ -1815,14 +1815,23 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
     with flask_app.app_context():
         settings = child_settings(record_id) if record_id is not None else {}
-    sent_menu = await message.reply_text(
-        f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
-        reply_markup=child_user_keyboard(settings)
-    )
+    style = settings.get("menu_style", "keypad")
+    if style == "inline" and context is not None and telegram_user is not None and record_id is not None:
+        account = child_account_summary(record_id, telegram_user.id, telegram_user)
+        sent_menu = await message.reply_text(
+            f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}\n\n{account}",
+            reply_markup=child_inline_menu_keyboard(settings)
+        )
+    else:
+        sent_menu = await message.reply_text(
+            f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
+            reply_markup=child_user_keyboard(settings)
+        )
+        style = "keypad"
     if context is not None:
         context.user_data["child_main_menu_message_id"] = sent_menu.message_id
         context.user_data["child_main_menu_chat_id"] = sent_menu.chat_id
-        context.user_data["child_main_menu_style"] = "keypad"
+        context.user_data["child_main_menu_style"] = style
 
 
 async def verify_created_bot_member(user_details):
@@ -3044,7 +3053,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if style == "inline":
             removal_notice = await context.bot.send_message(
                 chat_id=q.message.chat_id,
-                text=" ",
+                text="Updating menu…",
                 reply_markup=ReplyKeyboardRemove()
             )
 
