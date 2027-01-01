@@ -1731,21 +1731,11 @@ async def child_admin_log(context, telegram_id, action):
 
 async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", record_id=None, telegram_user=None, context=None):
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
-    if record_id is not None and telegram_user is not None:
-        with flask_app.app_context():
-            menu_style = child_settings(record_id).get("menu_style", "keypad")
-        if menu_style == "inline":
-            account = child_account_summary(record_id, telegram_user.id, telegram_user)
-            sent = await message.reply_text(
-                f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}\n\n{account}",
-                reply_markup=child_inline_menu_keyboard(child_settings(record_id))
-            )
-            if context is not None:
-                context.user_data["child_main_menu_message_id"] = sent.message_id
-            return
-    sent = await message.reply_text(
+    with flask_app.app_context():
+        settings = child_settings(record_id) if record_id is not None else {}
+    await message.reply_text(
         f"👋 Welcome to {name}!\n\n{suffix}{welcome_bonus_notice}",
-        reply_markup=child_user_keyboard(child_settings(record_id) if record_id is not None else {})
+        reply_markup=child_user_keyboard(settings)
     )
     if context is not None:
         context.user_data.pop("child_main_menu_message_id", None)
@@ -2686,14 +2676,15 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not premium:
             await q.answer("Configuration is available to Premium users only.", show_alert=True)
             return
-        with flask_app.app_context():
-            style = child_settings(record_id).get("menu_style", "keypad")
+        context.user_data["child_state"] = None
         await q.message.reply_text(
             "⚙️ CONFIGURATION\n\nWhat would you like to configure?",
-            reply_markup=child_config_root_keyboard(style)
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🏠 Main Menu", callback_data="user:config:menu:root")],
+                [InlineKeyboardButton("💳 Payment Watermark", callback_data="user:config:watermark")],
+                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
+            ])
         )
-        if style == "keypad":
-            context.user_data["child_state"] = "config_root"
         return
 
     if data == "user:config:menu:root":
@@ -2701,9 +2692,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.answer("Only the bot owner can configure the menu.", show_alert=True); return
         with flask_app.app_context():
             settings = child_settings(record_id)
-        style = settings.get("menu_style", "keypad")
+        kind = "keypad"
         context.user_data["child_state"] = None
-        kind = "keypad" if style == "keypad" else "inline"
         await q.message.reply_text(
             "🏠 MAIN MENU CONFIGURATION\n\nChoose an item to edit. Removed items are marked ❌ and can be added back.",
             reply_markup=child_config_items_keyboard(settings, kind)
@@ -2715,8 +2705,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.answer("Only the bot owner can configure the menu.", show_alert=True); return
         with flask_app.app_context():
             settings = child_settings(record_id)
-        style = settings.get("menu_style", "keypad")
-        kind = "keypad" if style == "keypad" else "inline"
+        kind = "keypad"
         context.user_data["child_state"] = None
         await q.message.reply_text(
             "🏠 MAIN MENU CONFIGURATION\n\nChoose an item to edit. Removed items are marked ❌ and can be added back.",
@@ -2743,8 +2732,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.answer("Only the bot owner can change menu items.", show_alert=True); return
         _, _, _, kind, key = data.split(":", 4)
-        if key not in CHILD_MENU_ITEMS or kind not in ("keypad", "inline"): return
-        field = "removed_menu_items" if kind == "keypad" else "removed_inline_menu_items"
+        kind = "keypad"
+        if key not in CHILD_MENU_ITEMS: return
+        field = "removed_menu_items"
         with flask_app.app_context():
             config = BotConfiguration.query.filter_by(bot_id=record_id).first()
             if not config: config = BotConfiguration(bot_id=record_id, settings={}); db.session.add(config)
@@ -2755,9 +2745,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings[field] = sorted(removed); config.settings = settings; db.session.commit()
             style = settings.get("menu_style", "keypad")
         context.user_data["child_state"] = None
+        await q.message.reply_text("↻ Main Menu refreshed.", reply_markup=child_user_keyboard(settings))
         await q.message.reply_text(
-            f"✅ Menu item {action}.",
-            reply_markup=child_config_items_keyboard(settings, kind)
+            f"✅ Menu item {action}. Choose another item to edit.",
+            reply_markup=child_config_items_keyboard(settings, "keypad")
         )
         return
 
@@ -2765,7 +2756,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.answer("Only the bot owner can rename menu items.", show_alert=True); return
         _, _, _, kind, key = data.split(":", 4)
-        if key not in CHILD_MENU_ITEMS or kind not in ("keypad", "inline"): return
+        kind = "keypad"
+        if key not in CHILD_MENU_ITEMS: return
         context.user_data["child_state"] = f"config_rename:{kind}:{key}"
         with flask_app.app_context():
             style = child_settings(record_id).get("menu_style", "keypad")
@@ -3938,13 +3930,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await child_security_gate(update, context):
         return
 
-    if not state:
-        with flask_app.app_context():
-            menu_settings = child_settings(record_id)
-            current_style = menu_settings.get("menu_style", "keypad")
-        if current_style == "inline":
-            return
-
     if (uid == owner_id or (state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)))) and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
         context.user_data.pop("earning_pending_gift_code", None)
@@ -3984,10 +3969,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             config.settings = settings; db.session.commit()
         context.user_data.pop("child_state", None)
         with flask_app.app_context(): settings = child_settings(record_id)
-        style = settings.get("menu_style", "keypad")
-        context.user_data["child_state"] = "config_menu_items" if style == "keypad" else None
-        await update.effective_message.reply_text("✅ Main menu item renamed.",
-            reply_markup=child_config_items_keyboard(settings, kind))
+        await update.effective_message.reply_text("↻ Main Menu refreshed.", reply_markup=child_user_keyboard(settings))
+        await update.effective_message.reply_text("✅ Main menu item renamed. Choose another item to edit.",
+            reply_markup=child_config_items_keyboard(settings, "keypad"))
         return
 
     if state == "config_root":
