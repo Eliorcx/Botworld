@@ -1454,7 +1454,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if data == "user:admin_broadcast":
         if uid != child_admin_id(context):
-            await q.answer("Only the bot owner can use the admin panel.", show_alert=True)
+            await q.message.reply_text("⛔ Only the bot owner can use the admin panel.")
             return
         context.user_data["child_state"] = "admin_broadcast_message"
         await q.message.reply_text(
