@@ -318,7 +318,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if data == "earning:gift:list":
             with flask_app.app_context():
-                await show_gift_codes(q.message)
+                await show_gift_codes(q.message, 0)
+            return
+        if data.startswith("earning:gift:page:"):
+            page_text = data.rsplit(":", 1)[-1]
+            if not page_text.isdigit():
+                return
+            with flask_app.app_context():
+                await show_gift_codes(q.message, int(page_text))
             return
         if data.startswith("earning:gift:delete:"):
             code_id_text = data.rsplit(":", 1)[-1]
@@ -1459,8 +1466,12 @@ async def show_earning_settings(message):
     await message.reply_text(earning_settings_text(values), reply_markup=earning_settings_keyboard())
 
 
-async def show_gift_codes(message):
-    codes = GiftCode.query.order_by(GiftCode.created_at.desc()).limit(30).all()
+async def show_gift_codes(message, page=0):
+    page_size = 10
+    total = GiftCode.query.count()
+    last_page = max(0, (total - 1) // page_size)
+    page = max(0, min(int(page or 0), last_page))
+    codes = GiftCode.query.order_by(GiftCode.created_at.desc()).offset(page * page_size).limit(page_size).all()
     if not codes:
         await message.reply_text(
             "🎟 GIFT CODES\n\nNo gift codes have been created yet.",
@@ -1477,9 +1488,16 @@ async def show_gift_codes(message):
             f"Used: {used}/{code.max_uses}"
         )
         rows.append([InlineKeyboardButton(f"🗑 Delete {code.code}", callback_data=f"earning:gift:delete:{code.id}")])
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"earning:gift:page:{page-1}"))
+    if page < last_page:
+        navigation.append(InlineKeyboardButton("Next ➡️", callback_data=f"earning:gift:page:{page+1}"))
+    if navigation:
+        rows.append(navigation)
     rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="earning:open")])
     await message.reply_text(
-        "🎟 GIFT CODES\n\n" + "\n\n────────────\n\n".join(sections),
+        f"🎟 GIFT CODES (Page {page+1}/{last_page+1})\n\n" + "\n\n────────────\n\n".join(sections),
         reply_markup=InlineKeyboardMarkup(rows)
     )
 
