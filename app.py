@@ -142,6 +142,20 @@ class BotUser(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class ReferralSecurityRecord(db.Model):
+    """Persistent one-time referral reward reversal state for Channel Security."""
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    invitee_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, unique=True, index=True)
+    inviter_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, index=True)
+    reward_amount = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    deducted = db.Column(db.Boolean, nullable=False, default=False)
+    restored = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    deducted_at = db.Column(db.DateTime(timezone=True))
+    restored_at = db.Column(db.DateTime(timezone=True))
+
+
 class BotWithdrawal(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
