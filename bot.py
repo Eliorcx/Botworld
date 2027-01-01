@@ -2126,7 +2126,11 @@ async def child_whatsapp_prompt(target, context):
 
 
 async def child_security_membership_ok(bot, record_id, uid):
-    if not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        developer_required = bool(settings.get("developer_channel_enabled", True))
+        required = list(settings.get("force_join_channels", []) or [])
+    if developer_required and not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
         return False
     with flask_app.app_context():
         settings = child_settings(record_id)
