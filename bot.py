@@ -3536,12 +3536,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_withdrawal_settings(update.effective_message,context); return
 
     if state == "withdraw_account":
-        with flask_app.app_context():
-            if not child_settings(record_id).get("payment_channel"):
-                context.user_data.pop("child_state", None)
-                context.user_data.pop("withdraw_account", None)
-                await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
-                return
         if len(text) > 300:
             await update.effective_message.reply_text("Enter a valid withdrawal account (maximum 300 characters).")
             return
@@ -3556,12 +3550,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "withdraw_amount":
-        with flask_app.app_context():
-            if not child_settings(record_id).get("payment_channel"):
-                context.user_data.pop("child_state", None)
-                context.user_data.pop("withdraw_account", None)
-                await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
-                return
         try:
             amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
             if amount <= 0:
