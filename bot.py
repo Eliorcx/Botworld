@@ -1259,6 +1259,154 @@ async def child_join_prompt(target, name):
     )
 
 
+
+def child_channel_settings_markup(record_id, owner_id):
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        owner = User.query.filter_by(telegram_id=int(owner_id)).first()
+        premium = bool(owner and owner.is_premium)
+    rows = [
+        [InlineKeyboardButton("➕ Add Force Join Channel", callback_data="user:channel_add:force"),
+         InlineKeyboardButton("➖ Remove Force Join Channel", callback_data="user:channel_list:force")],
+        [InlineKeyboardButton("➕ Add Normal Channel", callback_data="user:channel_add:normal"),
+         InlineKeyboardButton("➖ Remove Normal Channel", callback_data="user:channel_list:normal")],
+        [InlineKeyboardButton("💳 Add Payment Channel", callback_data="user:channel_add:payment")],
+    ]
+    if premium:
+        rows.append([InlineKeyboardButton("➖ Remove Payment Channel", callback_data="user:channel_remove:payment")])
+    rows.extend([
+        [InlineKeyboardButton("➕ Add WhatsApp Channel", callback_data="user:channel_add:whatsapp"),
+         InlineKeyboardButton("➖ Remove WhatsApp Channel", callback_data="user:channel_list:whatsapp")],
+        [InlineKeyboardButton("🔢 Set WhatsApp Appearance Count", callback_data="user:channel_add:whatsapp_count")],
+        [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+async def show_child_channel_settings(message, context):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = child_admin_id(context)
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        force = settings.get("force_join_channels", []) or []
+        normal = settings.get("normal_channels", []) or []
+        payment = settings.get("payment_channel")
+        whatsapp = settings.get("whatsapp_channels", []) or []
+        appearance = int(settings.get("whatsapp_appearance_count", 1) or 1)
+        owner = User.query.filter_by(telegram_id=owner_id).first()
+        premium = bool(owner and owner.is_premium)
+    summary = [
+        "⚙️ CHANNEL SETTINGS",
+        "",
+        f"📢 Developer Channel: @Elior_updates",
+        f"➕ Force Join Channels: {len(force)}",
+        f"➕ Normal Channels: {len(normal)}",
+        f"💳 Payment Channel: {payment.get('title', 'Not set') if payment else 'Not set'}",
+        f"📱 WhatsApp Channels: {len(whatsapp)}",
+        f"🔢 WhatsApp Appearance Count: {appearance}",
+    ]
+    if not premium:
+        summary.append("\n🔒 Remove Payment Channel is available to Premium owners only.")
+    await message.reply_text(
+        "\n".join(summary),
+        reply_markup=child_channel_settings_markup(record_id, owner_id)
+    )
+
+
+def child_channel_link_ref(value):
+    raw = str(value or "").strip()
+    if raw.startswith("@") and re.fullmatch(r"@[A-Za-z0-9_]{5,}", raw):
+        return raw
+    match = re.fullmatch(r"https?://(?:www\.)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{5,})/?", raw)
+    if match:
+        return "@" + match.group(1)
+    return None
+
+
+async def resolve_child_admin_channel(bot, link):
+    chat_ref = child_channel_link_ref(link)
+    if not chat_ref:
+        raise ValueError("Enter a public Telegram channel link, such as https://t.me/channelname.")
+    chat = await bot.get_chat(chat_ref)
+    me = await bot.get_me()
+    member = await bot.get_chat_member(chat_id=chat.id, user_id=me.id)
+    if member.status not in ("administrator", "creator"):
+        raise PermissionError("Please make this bot an administrator in that channel, then try again.")
+    return {
+        "chat_id": int(chat.id),
+        "title": str(chat.title or chat.username or chat_ref),
+        "username": chat.username,
+        "link": f"https://t.me/{chat.username}" if chat.username else str(link).strip(),
+    }
+
+
+async def child_required_channels_ok(bot, record_id, uid):
+    if not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
+        return False, "developer"
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        required = (
+            list(settings.get("force_join_channels", []) or [])
+            + list(settings.get("normal_channels", []) or [])
+            + ([settings["payment_channel"]] if settings.get("payment_channel") else [])
+        )
+    for channel in required:
+        try:
+            member = await bot.get_chat_member(chat_id=int(channel["chat_id"]), user_id=int(uid))
+            if member.status not in ("member", "administrator", "creator") and not (
+                member.status == "restricted" and bool(getattr(member, "is_member", False))
+            ):
+                return False, channel.get("title", "a required channel")
+        except Exception as exc:
+            log.warning("Created-bot channel verification failed: bot=%s user=%s channel=%s error=%s",
+                        record_id, uid, channel.get("title"), str(exc)[:160])
+            return False, channel.get("title", "a required channel")
+    return True, None
+
+
+async def child_join_prompt(target, name, context=None, notice=None):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0)) if context else 0
+    with flask_app.app_context():
+        settings = child_settings(record_id) if record_id else {}
+        force = settings.get("force_join_channels", []) or []
+        normal = settings.get("normal_channels", []) or []
+        payment = settings.get("payment_channel")
+    rows = [[InlineKeyboardButton("📢 Join Developer Channel", url="https://t.me/Elior_updates")]]
+    for channel in force:
+        rows.append([InlineKeyboardButton("➕ Join " + str(channel.get("title", "Required Channel"))[:50], url=channel["link"])])
+    for channel in normal:
+        rows.append([InlineKeyboardButton("📢 Join " + str(channel.get("title", "Channel"))[:50], url=channel["link"])])
+    if payment:
+        rows.append([InlineKeyboardButton("💳 Join " + str(payment.get("title", "Payment Channel"))[:50], url=payment["link"])])
+    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")])
+    text = f"👋 Welcome to {name}!\n\nPlease join the Developer Channel and all channels listed below, then tap I've Joined."
+    if notice:
+        text = notice + "\n\n" + text
+    await target.reply_text(text, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def child_whatsapp_prompt(target, context):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        settings = child_settings(record_id)
+        channels = settings.get("whatsapp_channels", []) or []
+        count = max(1, min(20, int(settings.get("whatsapp_appearance_count", 1) or 1)))
+    if not channels:
+        return False
+    seen = int(context.user_data.get("whatsapp_prompt_seen", 0) or 0)
+    channel = channels[0]
+    await target.reply_text(
+        f"📱 WHATSAPP CHANNEL\n\nJoin our WhatsApp channel:\n{channel['link']}\n\n"
+        f"Step {seen + 1} of {count}. Tap I've Joined to continue.",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📱 Open WhatsApp Channel", url=channel["link"])],
+            [InlineKeyboardButton("✅ I've Joined", callback_data="join:whatsapp_next")],
+        ]),
+        disable_web_page_preview=True
+    )
+    return True
+
+
 async def open_created_bot_menu(message, context, telegram_user, referrer_id=None):
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     owner_id = child_admin_id(context)
@@ -1335,11 +1483,15 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         "created_bot_id": record_id,
         "created_bot_username": context.application.bot.username,
     }
-    if not await verify_created_bot_member(relay_details):
+    ok, missing = await child_required_channels_ok(context.bot, record_id, telegram_user.id)
+    if not ok:
         context.user_data["pending_referrer_id"] = referrer_id
-        await child_join_prompt(update.effective_message, name)
+        await child_join_prompt(update.effective_message, name, context)
         return
     context.user_data.pop("pending_referrer_id", None)
+    if await child_whatsapp_prompt(update.effective_message, context):
+        context.user_data["pending_whatsapp_referrer_id"] = referrer_id
+        return
     await open_created_bot_menu(update.effective_message, context, telegram_user, referrer_id)
 
 
@@ -1355,23 +1507,25 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "created_bot_id": record_id,
         "created_bot_username": context.application.bot.username,
     }
-    if not await verify_created_bot_member(relay_details):
+    ok, missing = await child_required_channels_ok(context.bot, record_id, telegram_user.id)
+    if not ok:
         try:
             await query.edit_message_text(
-                "❌ BOT WORLD could not verify your membership in @Elior_updates.\n\n"
-                "Join the channel, then tap I've Joined again.",
+                f"❌ Membership not verified for {missing}.\n\nJoin all required channels, then tap I've Joined again.",
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("📢 Join @Elior_updates", url="https://t.me/Elior_updates")],
-                    [InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")],
+                    [InlineKeyboardButton("🔄 Check Membership Again", callback_data="join:verify")]
                 ])
             )
         except Exception:
-            await child_join_prompt(query.message, context.application.bot_data.get("botworld_name", "this bot"))
+            await child_join_prompt(query.message, context.application.bot_data.get("botworld_name", "this bot"), context)
         return
     try:
-        await query.edit_message_text("✅ BOT WORLD verified your channel membership.")
+        await query.edit_message_text("✅ Required channel membership verified.")
     except Exception:
         pass
+    if await child_whatsapp_prompt(query.message, context):
+        context.user_data["pending_whatsapp_referrer_id"] = context.user_data.pop("pending_referrer_id", None)
+        return
     await open_created_bot_menu(
         query.message, context, telegram_user,
         context.user_data.pop("pending_referrer_id", None)
@@ -1408,9 +1562,10 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
     await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast")
-        ]])
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+             InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")]
+        ])
     )
 
 
@@ -1453,6 +1608,102 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     uid = q.from_user.id
     data = q.data or ""
 
+    if data == "user:admin_home":
+        if uid != child_admin_id(context):
+            return
+        await q.message.reply_text(
+            f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+                InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")
+            ]])
+        )
+        return
+
+    if data == "user:admin_channels":
+        if uid != child_admin_id(context):
+            await q.message.reply_text("⛔ Only the bot owner can manage channel settings.")
+            return
+        context.user_data.pop("child_state", None)
+        await show_child_channel_settings(q.message, context)
+        return
+
+    if data.startswith("user:channel_add:"):
+        if uid != child_admin_id(context):
+            return
+        kind = data.rsplit(":", 1)[1]
+        prompts = {
+            "force": ("channel_add_force_title", "➕ ADD FORCE JOIN CHANNEL\n\nEnter the channel title."),
+            "normal": ("channel_add_normal_title", "➕ ADD NORMAL CHANNEL\n\nEnter the channel title."),
+            "payment": ("channel_add_payment_link", "💳 ADD PAYMENT CHANNEL\n\nEnter the public Telegram channel link. The bot must be an administrator."),
+            "whatsapp": ("channel_add_whatsapp_link", "📱 ADD WHATSAPP CHANNEL\n\nEnter the WhatsApp channel link."),
+            "whatsapp_count": ("channel_add_whatsapp_count", "🔢 Enter how many times the WhatsApp channel should appear (1–20)."),
+        }
+        if kind not in prompts:
+            return
+        state, prompt = prompts[kind]
+        context.user_data["child_state"] = state
+        await q.message.reply_text(prompt)
+        return
+
+    if data.startswith("user:channel_list:"):
+        if uid != child_admin_id(context):
+            return
+        kind = data.rsplit(":", 1)[1]
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            entries = settings.get("force_join_channels" if kind == "force" else "normal_channels" if kind == "normal" else "whatsapp_channels", []) or []
+        if not entries:
+            await q.message.reply_text("No channels have been added in this section.")
+            return
+        rows = []
+        for index, channel in enumerate(entries):
+            title = str(channel.get("title", channel.get("link", "Channel")))[:45]
+            rows.append([InlineKeyboardButton("🗑 " + title, callback_data=f"user:channel_remove:{kind}:{index}")])
+        rows.append([InlineKeyboardButton("⬅️ Channel Settings", callback_data="user:admin_channels")])
+        await q.message.reply_text("Select a channel to remove:", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data.startswith("user:channel_remove:"):
+        if uid != child_admin_id(context):
+            return
+        parts = data.split(":")
+        if len(parts) == 4 and parts[2] in ("force", "normal", "whatsapp") and parts[3].isdigit():
+            kind, index = parts[2], int(parts[3])
+            key = {"force": "force_join_channels", "normal": "normal_channels", "whatsapp": "whatsapp_channels"}[kind]
+            with flask_app.app_context():
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                settings = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+                entries = list(settings.get(key, []) or [])
+                if 0 <= index < len(entries):
+                    removed = entries.pop(index)
+                    settings[key] = entries
+                    config.settings = settings
+                    db.session.commit()
+                    did_remove = True
+                else:
+                    did_remove = False
+            await q.message.reply_text("✅ Channel removed." if did_remove else "This channel is no longer in the list.")
+            await show_child_channel_settings(q.message, context)
+            return
+        if len(parts) == 3 and parts[2] == "payment":
+            with flask_app.app_context():
+                owner = User.query.filter_by(telegram_id=uid).first()
+                if not owner or not owner.is_premium:
+                    await q.answer("Premium owners only.", show_alert=True)
+                    return
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                settings = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
+                if not settings.get("payment_channel"):
+                    removed = False
+                else:
+                    settings.pop("payment_channel", None)
+                    config.settings = settings
+                    db.session.commit()
+                    removed = True
+            await q.message.reply_text("✅ Payment channel removed." if removed else "No payment channel is set.")
+            await show_child_channel_settings(q.message, context)
+            return
     if data == "user:admin_broadcast":
         if uid != child_admin_id(context):
             await q.message.reply_text("⛔ Only the bot owner can use the admin panel.")
@@ -1462,6 +1713,23 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             "📢 BROADCAST\n\nSend the message or media you want to broadcast. "
             "It will be copied to all users of this bot."
         )
+        return
+
+    if data == "join:whatsapp_next":
+        record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+        with flask_app.app_context():
+            settings = child_settings(record_id)
+            channels = settings.get("whatsapp_channels", []) or []
+            count = max(1, min(20, int(settings.get("whatsapp_appearance_count", 1) or 1)))
+        if channels:
+            seen = int(context.user_data.get("whatsapp_prompt_seen", 0) or 0) + 1
+            context.user_data["whatsapp_prompt_seen"] = seen
+            if seen < count:
+                await child_whatsapp_prompt(q.message, context)
+                return
+        context.user_data.pop("whatsapp_prompt_seen", None)
+        referrer_id = context.user_data.pop("pending_whatsapp_referrer_id", None)
+        await open_created_bot_menu(q.message, context, q.from_user, referrer_id)
         return
 
     if data == "user:invite_stats":
@@ -1531,6 +1799,11 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         jobs[uid] = asyncio.create_task(child_bonus_countdown(context.bot, q.message.chat_id, sent.message_id, expiry))
         return
 
+    if data in ("user:withdraw:new", "user:withdraw:saved"):
+        with flask_app.app_context():
+            if not child_settings(record_id).get("payment_channel"):
+                await q.message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.")
+                return
     if data == "user:withdraw:new":
         context.user_data["child_state"] = "withdraw_account"
         context.user_data.pop("withdraw_account", None)
@@ -1564,6 +1837,11 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["child_state"] = "withdraw_amount"
         await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
         return
+    if data == "user:withdraw:confirm":
+        with flask_app.app_context():
+            if not child_settings(record_id).get("payment_channel"):
+                await q.message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.")
+                return
     if data in ("user:withdraw:confirm", "user:withdraw:decline"):
         preview = context.user_data.pop("withdraw_preview", None)
         if data.endswith(":decline"):
@@ -1778,10 +2056,109 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"👥 Total recipients: {total}\n"
             f"✅ Successfully sent: {sent_count}\n"
             f"❌ Failed: {failed_count}",
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast")
-            ]])
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+                 InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")]
+            ])
         )
+        return
+
+    if state in ("channel_add_force_title", "channel_add_normal_title"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        if len(text) > 120:
+            await update.effective_message.reply_text("Please enter a channel title under 120 characters.")
+            return
+        context.user_data["pending_channel_title"] = text
+        context.user_data["child_state"] = "channel_add_force_link" if state == "channel_add_force_title" else "channel_add_normal_link"
+        await update.effective_message.reply_text("Now enter the public Telegram channel link. The bot must be an administrator.")
+        return
+
+    if state in ("channel_add_force_link", "channel_add_normal_link", "channel_add_payment_link"):
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        try:
+            channel = await resolve_child_admin_channel(context.bot, text)
+        except PermissionError as exc:
+            await update.effective_message.reply_text(f"⚠️ {exc}")
+            return
+        except Exception as exc:
+            await update.effective_message.reply_text(f"❌ {str(exc)[:250]}")
+            return
+        kind = "force" if state == "channel_add_force_link" else "normal" if state == "channel_add_normal_link" else "payment"
+        if kind in ("force", "normal"):
+            channel["title"] = context.user_data.pop("pending_channel_title", None) or channel["title"]
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            if kind == "payment":
+                settings["payment_channel"] = channel
+            else:
+                key = "force_join_channels" if kind == "force" else "normal_channels"
+                entries = list(settings.get(key, []) or [])
+                if any(int(item.get("chat_id", 0)) == int(channel["chat_id"]) for item in entries):
+                    await update.effective_message.reply_text("That channel is already in the list.")
+                    return
+                entries.append(channel)
+                settings[key] = entries
+            config.settings = settings
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        label = "Payment channel" if kind == "payment" else "Force-join channel" if kind == "force" else "Normal channel"
+        await update.effective_message.reply_text(f"✅ {label} added successfully.", reply_markup=child_channel_settings_markup(record_id, owner_id))
+        return
+
+    if state == "channel_add_whatsapp_link":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        link = text.strip()
+        if not re.match(r"^https?://", link, re.I) or len(link) > 500:
+            await update.effective_message.reply_text("Enter a valid WhatsApp channel link beginning with https://.")
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            entries = list(settings.get("whatsapp_channels", []) or [])
+            if not any(item.get("link") == link for item in entries):
+                entries.append({"title": "WhatsApp Channel", "link": link})
+            settings["whatsapp_channels"] = entries
+            config.settings = settings
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text("✅ WhatsApp channel added successfully.", reply_markup=child_channel_settings_markup(record_id, owner_id))
+        return
+
+    if state == "channel_add_whatsapp_count":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        try:
+            count = int(text)
+            if not 1 <= count <= 20:
+                raise ValueError()
+        except ValueError:
+            await update.effective_message.reply_text("Enter a whole number from 1 to 20.")
+            return
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            settings["whatsapp_appearance_count"] = count
+            config.settings = settings
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        await update.effective_message.reply_text(f"✅ WhatsApp appearance count set to {count}.", reply_markup=child_channel_settings_markup(record_id, owner_id))
         return
 
     if not text:
@@ -1810,6 +2187,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if state == "withdraw_amount":
+        with flask_app.app_context():
+            if not child_settings(record_id).get("payment_channel"):
+                context.user_data.pop("child_state", None)
+                context.user_data.pop("withdraw_account", None)
+                await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
+                return
         try:
             amount = round(float(text.replace(",", "").replace("₦", "").strip()), 2)
             if amount <= 0:
@@ -1975,8 +2358,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("🎟 Enter your gift code.")
     elif text == "💸 Withdraw":
         with flask_app.app_context():
+            settings = child_settings(record_id)
+            payment_channel = settings.get("payment_channel")
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             saved = user.saved_withdrawal_account if user else None
+        if not payment_channel:
+            await update.effective_message.reply_text("⚠️ Withdrawal Unavailable. The admin has not set a payment channel.", reply_markup=child_user_keyboard())
+            return
         if saved:
             await update.effective_message.reply_text(
                 f"Use your saved withdrawal account?\n\n{saved}",
