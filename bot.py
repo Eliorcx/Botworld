@@ -1534,11 +1534,11 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
         rendered = re.sub(r"\n{3,}", "\n\n", rendered).strip()
     return rendered
 
-async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided"):
+async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided", suffix=""):
     rid=int(context.application.bot_data.get("botworld_record_id",0))
     with flask_app.app_context():
         photo=child_settings(rid).get("withdrawal_photo_"+status)
-        caption=withdrawal_status_text(status,withdrawal,user,context,reason)
+        caption=withdrawal_status_text(status,withdrawal,user,context,reason) + (("\n\n" + suffix.strip()) if suffix else "")
     if photo:
         await bot.send_photo(chat_id=chat_id,photo=photo,caption=caption)
     else:
@@ -3404,34 +3404,59 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     if data.startswith("user:withdrawreview:"):
-        if uid!=child_admin_id(context): return
-        parts=data.split(":")
-        if len(parts)!=4 or not parts[2].isdigit() or parts[3] not in ("approve","decline"): return
-        wid,decision=int(parts[2]),parts[3]
+        if uid != child_admin_id(context):
+            return
+        parts = data.split(":")
+        if len(parts) != 4 or not parts[2].isdigit() or parts[3] not in ("approve", "decline"):
+            return
+        wid, decision = int(parts[2]), parts[3]
         with flask_app.app_context():
-            row=db.session.get(BotWithdrawal,wid)
-            if not row or row.bot_id!=record_id or row.status!="pending": row=None
+            row = db.session.get(BotWithdrawal, wid)
+            if not row or row.bot_id != record_id or row.status != "pending":
+                row = None
             if row:
-                user=db.session.get(BotUser,row.bot_user_id)
-                target_id=int(user.telegram_id) if user else None
-                if decision=="approve":
-                    channel=child_settings(record_id).get("payment_channel")
-                    row.status="paid"
-                else:
-                    channel=None; row.status="rejected"
-                    if user: user.balance=(user.balance or 0)+row.amount
-                db.session.commit()
+                user = db.session.get(BotUser, row.bot_user_id)
+                target_id = int(user.telegram_id) if user else None
+                channel = child_settings(record_id).get("payment_channel") if decision == "approve" else None
         if not row:
-            await q.message.reply_text("This withdrawal has already been handled."); return
-        if decision=="approve":
-            destination=int(channel["chat_id"]) if isinstance(channel,dict) and channel.get("chat_id") else (target_id or uid)
-            await send_withdrawal_status(context.bot,destination,"paid",row,user,context)
-            if target_id and destination!=target_id:
-                await context.bot.send_message(target_id,"✅ Your withdrawal has been approved and sent for payment.")
-            await q.edit_message_text("✅ Withdrawal approved.")
-        else:
-            await send_withdrawal_status(context.bot,target_id or uid,"rejected",row,user,context,"Declined by the bot owner")
-            await q.edit_message_text("❌ Withdrawal declined. The amount was returned to the user's balance.")
+            await q.edit_message_text((q.message.text or "") + "\n\nSTATUS: ALREADY HANDLED", reply_markup=None)
+            return
+        if decision == "decline":
+            context.user_data["child_state"] = "withdrawal_decline_reason"
+            context.user_data["withdrawal_decline_id"] = wid
+            context.user_data["withdrawal_admin_message_id"] = q.message.message_id
+            context.user_data["withdrawal_admin_chat_id"] = q.message.chat_id
+            context.user_data["withdrawal_admin_message_text"] = q.message.text or "WITHDRAWAL APPROVAL REQUEST"
+            await q.edit_message_text(
+                (q.message.text or "WITHDRAWAL APPROVAL REQUEST") + "\n\n⏳ STATUS: WAITING FOR DECLINE REASON",
+                reply_markup=None
+            )
+            await context.bot.send_message(chat_id=uid, text=f"Enter the reason for declining withdrawal WD-{wid}.")
+            return
+
+        with flask_app.app_context():
+            row = db.session.get(BotWithdrawal, wid)
+            if not row or row.bot_id != record_id or row.status != "pending":
+                row = None
+            else:
+                row.status = "paid"
+                db.session.commit()
+                user = db.session.get(BotUser, row.bot_user_id)
+                target_id = int(user.telegram_id) if user else None
+                channel = child_settings(record_id).get("payment_channel")
+        if not row:
+            await q.edit_message_text((q.message.text or "") + "\n\nSTATUS: ALREADY HANDLED", reply_markup=None)
+            return
+        if target_id:
+            await send_withdrawal_status(
+                context.bot, target_id, "paid", row, user, context,
+                suffix="✅ Your withdrawal has been approved. Kindly check your wallet."
+            )
+        if isinstance(channel, dict) and channel.get("chat_id"):
+            destination = int(channel["chat_id"])
+            if destination != target_id:
+                await send_withdrawal_status(context.bot, destination, "paid", row, user, context)
+        await q.edit_message_text((q.message.text or "") + "\n\n✅ STATUS: APPROVED", reply_markup=None)
         return
 
     if data == "user:admin_balance":
@@ -4298,6 +4323,55 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+    if state == "withdrawal_decline_reason":
+        if uid != owner_id:
+            context.user_data.pop("child_state", None)
+            return
+        reason = text.strip()
+        if not reason:
+            await update.effective_message.reply_text("Please enter a reason for declining this withdrawal.")
+            return
+        if len(reason) > 1000:
+            await update.effective_message.reply_text("Please keep the decline reason under 1000 characters.")
+            return
+        withdrawal_id = context.user_data.get("withdrawal_decline_id")
+        with flask_app.app_context():
+            row = db.session.get(BotWithdrawal, int(withdrawal_id)) if withdrawal_id else None
+            if not row or row.bot_id != record_id or row.status != "pending":
+                row = None
+            if row:
+                user = db.session.get(BotUser, row.bot_user_id)
+                target_id = int(user.telegram_id) if user else None
+                if user:
+                    from decimal import Decimal
+                    user.balance = Decimal(str(user.balance or 0)) + Decimal(str(row.amount or 0))
+                row.status = "rejected"
+                db.session.commit()
+        if not row:
+            await update.effective_message.reply_text("This withdrawal has already been handled.")
+        else:
+            if target_id:
+                await send_withdrawal_status(
+                    context.bot, target_id, "rejected", row, user, context, reason,
+                    suffix=f"Your withdrawal amount has been returned to your balance."
+                )
+            admin_chat_id = context.user_data.get("withdrawal_admin_chat_id")
+            admin_message_id = context.user_data.get("withdrawal_admin_message_id")
+            original = context.user_data.get("withdrawal_admin_message_text", "WITHDRAWAL APPROVAL REQUEST")
+            if admin_chat_id and admin_message_id:
+                try:
+                    await context.bot.edit_message_text(
+                        chat_id=int(admin_chat_id),
+                        message_id=int(admin_message_id),
+                        text=original + f"\n\n❌ STATUS: DECLINED\nReason: {reason}",
+                        reply_markup=None
+                    )
+                except Exception as exc:
+                    log.warning("Could not update declined withdrawal review message: %s", str(exc)[:160])
+        for key in ("child_state", "withdrawal_decline_id", "withdrawal_admin_message_id",
+                    "withdrawal_admin_chat_id", "withdrawal_admin_message_text"):
+            context.user_data.pop(key, None)
+        return
     if uid != owner_id:
         with flask_app.app_context():
             runtime_settings = child_settings(record_id)
