@@ -1498,6 +1498,8 @@ def child_admin_permission_for_callback(data):
     return None
 
 def child_admin_permission_for_state(state):
+    if not state:
+        return None
     if state == "admin_broadcast_message": return "broadcast"
     if state.startswith(("earning_set:", "earning_gift_", "channel_add_", "channel_remove_")): 
         if state.startswith("earning_"): return "earning_settings"
@@ -3608,6 +3610,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
+    if uid != owner_id and state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
+        await child_admin_log(context, uid, "Submitted " + state.replace("_", " ").replace(":", " ").title())
 
     with flask_app.app_context():
         lifecycle_now = premium_lifecycle_for_bot(record_id)
@@ -3642,7 +3646,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if uid != owner_id:
             context.user_data.pop("child_state", None)
             return
-        if not re.fullmatch(r"\\d{3,20}", text):
+        if not re.fullmatch(r"\d{3,20}", text):
             await update.effective_message.reply_text("Enter a valid Telegram user ID using digits only.")
             return
         target_id=int(text)
@@ -3656,7 +3660,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif existing:
                 result="That user is already an admin."
             else:
-                db.session.add(BotAdmin(bot_id=record_id,telegram_id=target_id,permissions={}))
+                db.session.add(BotAdmin(bot_id=record_id,telegram_id=target_id,permissions={key: True for key, _ in ADMIN_PERMISSION_LABELS}))
                 db.session.commit()
                 result="Admin added successfully. Their permissions are currently denied until you allow specific controls."
         context.user_data.pop("child_state",None)
