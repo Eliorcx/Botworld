@@ -3459,16 +3459,24 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not row:
             await q.edit_message_text((q.message.text or "") + "\n\nSTATUS: ALREADY HANDLED", reply_markup=None)
             return
+        original_admin_text = q.message.text or "WITHDRAWAL APPROVAL REQUEST"
+        await q.edit_message_text(original_admin_text + "\n\n✅ STATUS: APPROVED", reply_markup=None)
         if target_id:
-            await send_withdrawal_status(
-                context.bot, target_id, "paid", row, user, context,
-                suffix="✅ Your withdrawal has been approved. Kindly check your wallet."
-            )
+            try:
+                await send_withdrawal_status(
+                    context.bot, target_id, "paid", row, user, context,
+                    suffix="✅ Your withdrawal has been approved. Kindly check your wallet."
+                )
+            except Exception as exc:
+                log.warning("Could not notify user %s about approved withdrawal %s: %s",
+                            target_id, wid, str(exc)[:180])
         if isinstance(channel, dict) and channel.get("chat_id"):
             destination = int(channel["chat_id"])
             if destination != target_id:
-                await send_withdrawal_status(context.bot, destination, "paid", row, user, context)
-        await q.edit_message_text((q.message.text or "") + "\n\n✅ STATUS: APPROVED", reply_markup=None)
+                try:
+                    await send_withdrawal_status(context.bot, destination, "paid", row, user, context)
+                except Exception as exc:
+                    log.warning("Could not notify payment channel for withdrawal %s: %s", wid, str(exc)[:180])
         return
 
     if data == "user:admin_balance":
@@ -4363,10 +4371,14 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("This withdrawal has already been handled.")
         else:
             if target_id:
-                await send_withdrawal_status(
-                    context.bot, target_id, "rejected", row, user, context, reason,
-                    suffix=f"Your withdrawal amount has been returned to your balance."
-                )
+                try:
+                    await send_withdrawal_status(
+                        context.bot, target_id, "rejected", row, user, context, reason,
+                        suffix="Your withdrawal amount has been returned to your balance."
+                    )
+                except Exception as exc:
+                    log.warning("Could not notify user %s about declined withdrawal %s: %s",
+                                target_id, withdrawal_id, str(exc)[:180])
             admin_chat_id = context.user_data.get("withdrawal_admin_chat_id")
             admin_message_id = context.user_data.get("withdrawal_admin_message_id")
             original = context.user_data.get("withdrawal_admin_message_text", "WITHDRAWAL APPROVAL REQUEST")
