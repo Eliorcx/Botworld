@@ -715,7 +715,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         [
                             InlineKeyboardButton(
                                 f"🤖 {str(bot.name)[:30]} (@{str(bot.username)[:20]})",
-                                callback_data=f"bot:noop:{bot.id}"
+                                url=f"https://t.me/{str(bot.username).lstrip('@')}"
                             ),
                             InlineKeyboardButton("🗑 Delete", callback_data=f"bot:delete:{bot.id}")
                         ]
