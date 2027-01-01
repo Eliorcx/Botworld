@@ -343,7 +343,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     total_users = User.query.count()
                     total_created = CreatedBot.query.count()
                     total_deleted = CreatedBot.query.filter_by(deleted=True).count()
-                    total_premium = sum(1 for u in User.query.all() if u.is_premium)
+                    total_premium = User.query.filter(User.premium_activated_by == int(OWNER_ID or 0)).count()
                 await update.effective_message.reply_text(
                     f"📊 BOT WORLD STATISTICS\n\n👥 Total Users: {total_users}\n"
                     f"🤖 Total Bots Created: {total_created}\n🗑 Total Bots Deleted: {total_deleted}\n"
@@ -452,6 +452,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target_id = target.telegram_id
             if state == "disable_premium":
                 target.premium_until = None
+                target.premium_activated_by = None
                 result = "✅ Premium disabled successfully."
                 notice = None
             elif state == "ban_user":
@@ -490,6 +491,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             expiry = utcnow() + duration
             target.premium_until = expiry
+            target.premium_activated_by = int(OWNER_ID)
             db.session.commit()
         clear_flow(context)
         sent = await update.effective_message.reply_text(
