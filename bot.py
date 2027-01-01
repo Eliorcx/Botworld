@@ -3403,8 +3403,30 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 [InlineKeyboardButton("Daily Withdrawal Count Limit",callback_data="user:wd:limit:count")],
                 [InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")]])); return
         if action=="limit" and option in ("amount","count"):
+            with flask_app.app_context():
+                current=child_settings(record_id)
+                other_key="daily_withdrawal_count_limit" if option=="amount" else "daily_withdrawal_amount_limit"
+                other_is_set=bool(current.get(other_key))
+            if other_is_set:
+                current_label="daily withdrawal count limit" if option=="amount" else "daily withdrawal amount limit"
+                new_label="daily withdrawal amount limit" if option=="amount" else "daily withdrawal count limit"
+                await q.message.reply_text(
+                    f"You have already set the {current_label}. Would you like to change it to the {new_label}?",
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("Yes",callback_data="user:wd:limitconfirm:"+option),
+                        InlineKeyboardButton("No",callback_data="user:wd:limitcancel")
+                    ]])
+                )
+                return
             context.user_data["child_state"]="withdrawal_daily_limit_"+option
             await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Zero is not allowed."); return
+        if action=="limitconfirm" and option in ("amount","count"):
+            context.user_data["child_state"]="withdrawal_daily_limit_"+option
+            await q.message.reply_text("Enter the daily withdrawal "+("amount" if option=="amount" else "count")+" limit. Zero is not allowed."); return
+        if action=="limitcancel":
+            context.user_data.pop("child_state",None)
+            await q.message.reply_text("Your existing daily withdrawal limit has been kept.")
+            await show_withdrawal_settings(q.message,context); return
         return
 
     if data.startswith("user:withdrawreview:"):
