@@ -2264,6 +2264,12 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
     if not update.effective_user or not update.effective_message:
         return
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    if update.effective_user.id != child_admin_id(context):
+        with flask_app.app_context():
+            runtime_settings = child_settings(record_id)
+        if runtime_settings.get("bot_active", True) is False:
+            await update.effective_message.reply_text("This bot is currently stopped by its owner.")
+            return
     name = context.application.bot_data.get("botworld_name", "this bot")
     referrer_id = None
     if context.args:
@@ -2339,6 +2345,12 @@ async def child_webapp_verified(update: Update, context: ContextTypes.DEFAULT_TY
         return
     ticket_hash = hashlib.sha256(str(message.web_app_data.data or "").encode()).hexdigest()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    if telegram_user.id != child_admin_id(context):
+        with flask_app.app_context():
+            runtime_settings = child_settings(record_id)
+        if runtime_settings.get("bot_active", True) is False:
+            await message.reply_text("This bot is currently stopped by its owner.")
+            return
     referrer_id = None
     valid = False
     with flask_app.app_context():
@@ -2367,6 +2379,12 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    if query.from_user.id != child_admin_id(context):
+        with flask_app.app_context():
+            runtime_settings = child_settings(record_id)
+        if runtime_settings.get("bot_active", True) is False:
+            await query.message.reply_text("This bot is currently stopped by its owner.")
+            return
     with flask_app.app_context():
         lifecycle = premium_lifecycle_for_bot(record_id)
     if lifecycle.get("expired") and query.from_user.id != child_admin_id(context):
