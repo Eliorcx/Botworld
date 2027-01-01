@@ -43,7 +43,7 @@ def is_owner(uid):
 
 def clear_flow(context):
     for key in ("state", "target_user_id", "message_user_target_id", "message_user_target_name",
-                "pending_admin_message", "broadcast_audience", "support_target_id"):
+                "pending_admin_message", "broadcast_audience", "support_target_id", "inbox_reply_id"):
         context.user_data.pop(key, None)
 
 def appeal_markup():
@@ -311,6 +311,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if item and item.status == "open":
                         item.status = "ignored"
                         item.handled_at = utcnow()
+                        if item.category == "appeals":
+                            appeal = Appeal.query.filter_by(user_id=item.user_id, message=item.message, status="open").first()
+                            if appeal:
+                                appeal.status = "ignored"
                         db.session.commit()
                         category = item.category
                     else:
@@ -884,6 +888,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if item and item.status == "open":
                     item.status = "replied"
                     item.handled_at = utcnow()
+                    if item.category == "appeals":
+                        appeal = Appeal.query.filter_by(user_id=item.user_id, message=item.message, status="open").first()
+                        if appeal:
+                            appeal.status = "reviewed"
                     db.session.commit()
             clear_flow(context)
             await update.effective_message.reply_text("✅ Reply sent. Moving to the next queued message.", reply_markup=admin_kb())
