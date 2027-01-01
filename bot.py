@@ -3634,7 +3634,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         }:
             return
 
-    if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
+    if (uid == owner_id or (state and child_admin_allowed(context, uid, child_admin_permission_for_state(state)))) and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
         context.user_data.pop("earning_pending_gift_code", None)
         context.user_data.pop("earning_pending_gift_max", None)
