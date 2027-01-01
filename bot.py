@@ -2556,15 +2556,14 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
-    if uid != child_admin_id(context):
-        with flask_app.app_context():
-            runtime_settings = child_settings(record_id)
-        if runtime_settings.get("bot_active", True) is False:
-            await q.message.reply_text("This bot is currently stopped by its owner.")
-            return
-        if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
-            await q.message.reply_text("Withdrawals are currently turned off.")
-            return
+    with flask_app.app_context():
+        runtime_settings = child_settings(record_id)
+    if uid != child_admin_id(context) and runtime_settings.get("bot_active", True) is False:
+        await q.message.reply_text("This bot is currently stopped by its owner.")
+        return
+    if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
+        await q.message.reply_text("Withdrawals are currently turned off.")
+        return
 
     if data.startswith("user:config:"):
         if uid != child_admin_id(context):
