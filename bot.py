@@ -1264,6 +1264,7 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
     name = context.application.bot_data.get("botworld_name", "this bot")
     referral_notice = None
     inviter_notice = None
+    referral_inviter_id = None
     with flask_app.app_context():
         user, created = child_user(record_id, telegram_user, referrer_id)
         if created and user.referred_by:
@@ -1275,22 +1276,23 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
                 except (TypeError, ValueError):
                     referral_reward = 0.0
                 inviter.balance = float(inviter.balance or 0) + referral_reward
+                referral_inviter_id = inviter.telegram_id
                 db.session.commit()
                 inviter_name = inviter.first_name or "User"
                 inviter_username = f"@{inviter.username}" if inviter.username else f"ID: {inviter.telegram_id}"
                 referral_notice = (
-                    f"🎉 YOU JOINED THROUGH A REFERRAL\\n\\n"
+                    f"🎉 YOU JOINED THROUGH A REFERRAL\n\n"
                     f"Invited by: {inviter_name} ({inviter_username})"
                 )
                 inviter_notice = (
-                    f"🎉 NEW REFERRAL JOINED\\n\\n"
-                    f"Name: {telegram_user.full_name or 'User'}\\n"
+                    f"🎉 NEW REFERRAL JOINED\n\n"
+                    f"Name: {telegram_user.full_name or 'User'}\n"
                     f"Username: @{telegram_user.username}" if telegram_user.username else
-                    f"🎉 NEW REFERRAL JOINED\\n\\nName: {telegram_user.full_name or 'User'}\\nUsername: Not set"
+                    f"🎉 NEW REFERRAL JOINED\n\nName: {telegram_user.full_name or 'User'}\nUsername: Not set"
                 )
                 inviter_notice += (
-                    f"\\nUser ID: {telegram_user.id}\\n\\n"
-                    f"+{child_money(referral_reward)} added to your balance.\\n"
+                    f"\nUser ID: {telegram_user.id}\n\n"
+                    f"+{child_money(referral_reward)} added to your balance.\n"
                     f"New Balance: {child_money(inviter.balance)}"
                 )
         is_creator = telegram_user.id == owner_id
@@ -1300,17 +1302,15 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
             db.session.commit()
     if referral_notice:
         await message.reply_text(referral_notice)
-    if inviter_notice and user.referred_by:
-        with flask_app.app_context():
-            inviter_id = db.session.get(BotUser, user.referred_by).telegram_id
+    if inviter_notice and referral_inviter_id:
         try:
-            await context.bot.send_message(chat_id=inviter_id, text=inviter_notice)
+            await context.bot.send_message(chat_id=referral_inviter_id, text=inviter_notice)
         except Exception as exc:
-            log.warning("Could not notify referrer %s about new referral: %s", inviter_id, str(exc)[:180])
+            log.warning("Could not notify referrer %s about new referral: %s", referral_inviter_id, str(exc)[:180])
     if first_admin_notice:
         await message.reply_text(
-            f"👑 You have been set as the admin of {name}.\\n\\n"
-            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\\n"
+            f"👑 You have been set as the admin of {name}.\n\n"
+            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
             "This one-time notice will not appear again."
         )
     await child_menu(message, name, first_visit=created)
