@@ -1901,7 +1901,7 @@ async def show_premium_return_prompt(message, context):
         "Your previous Premium configuration is available. "
         "Do you want to restore every saved setting from before Premium expired?",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Return Data", callback_data="user:premium_return:ask"),
+            InlineKeyboardButton("✅ Return Data", callback_data="user:premium_return:confirm"),
             InlineKeyboardButton("❌ Cancel", callback_data="user:premium_return:cancel")
         ]])
     )
@@ -1974,6 +1974,12 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        lifecycle = premium_lifecycle_for_bot(record_id)
+    if lifecycle.get("expired") and query.from_user.id != child_admin_id(context):
+        await query.message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
     if (query.data or "") == "join:whatsapp_next":
         record_id = int(context.application.bot_data.get("botworld_record_id", 0))
         with flask_app.app_context():
