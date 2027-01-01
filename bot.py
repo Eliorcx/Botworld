@@ -760,7 +760,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.flush()
                 db.session.add(BotConfiguration(bot_id=item.id, settings={}))
                 db.session.commit()
+                # Capture values before the Flask app context closes; item is
+                # detached after teardown and must not be read below.
                 connected_record_id = item.id
+                connected_bot_name = item.name
+                connected_bot_username = item.username
+                connected_created_at = item.created_at or utcnow()
             except Exception as exc:
                 db.session.rollback()
                 await update.effective_message.reply_text(f"Could not connect this bot: {str(exc)[:180]}", reply_markup=main_kb())
@@ -781,15 +786,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        created_at = item.created_at or utcnow()
+        created_at = connected_created_at or utcnow()
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
         created_at_text = created_at.astimezone(timezone(timedelta(hours=1))).strftime("%d %B %Y, %I:%M:%S %p WAT")
-        bot_link = f"https://t.me/{item.username}"
+        bot_link = f"https://t.me/{connected_bot_username}"
         success_message = (
             "🎉 Bot connected successfully!\n\n"
             f"🔗 Bot link: {bot_link}\n\n"
-            f"🤖 Bot name: {item.name}\n\n"
+            f"🤖 Bot name: {connected_bot_name}\n\n"
             f"🕒 Creation time: {created_at_text}\n\n"
             "Kindly use /admin to open your bot.\n\n"
             "Thank you for using BOT WORLD!"
