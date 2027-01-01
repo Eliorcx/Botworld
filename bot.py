@@ -1847,6 +1847,7 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
             [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
              InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
             [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
+            [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
         ])
     )
 
