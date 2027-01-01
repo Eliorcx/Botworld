@@ -1666,7 +1666,6 @@ ADMIN_PERMISSION_LABELS = [
     ("task_settings", "📋 Task Settings"),
     ("balance_settings", "💰 Balance Settings"),
     ("withdrawal_settings", "💳 Withdrawal Settings"),
-    ("configuration", "⚙️ Configuration"),
     ("channel_force", "➕ Add / Remove Force Join Channels"),
     ("channel_normal", "➕ Add / Remove Normal Channels"),
     ("channel_payment", "➕ Add / Remove Payment Channel"),
@@ -1748,8 +1747,9 @@ def child_admin_panel_keyboard(context, telegram_id):
     with flask_app.app_context():
         admin = None if owner else BotAdmin.query.filter_by(bot_id=record_id, telegram_id=int(telegram_id)).first()
         permissions = dict(admin.permissions or {}) if admin else {}
-        owner_user = User.query.filter_by(telegram_id=telegram_id).first()
-        can_restore = bool(owner and owner_user and owner_user.is_premium and
+        owner_user = User.query.filter_by(telegram_id=child_admin_id(context)).first()
+        owner_is_premium = bool(owner_user and owner_user.is_premium)
+        can_restore = bool(owner and owner_is_premium and
                            (lambda x: x.get("expired") and x.get("created_with_premium")
                             and x.get("configured_before_expiry") and isinstance(x.get("backup"), dict))(premium_lifecycle_for_bot(record_id)))
     controls = []
@@ -1761,7 +1761,7 @@ def child_admin_panel_keyboard(context, telegram_id):
     if owner or permissions.get("task_settings"): controls.append(InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks"))
     if owner or permissions.get("balance_settings"): controls.append(InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance"))
     if owner or permissions.get("withdrawal_settings"): controls.append(InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal"))
-    if owner or permissions.get("configuration"): controls.append(InlineKeyboardButton("⚙️ Configuration", callback_data="user:admin_config"))
+    if owner and owner_is_premium: controls.append(InlineKeyboardButton("⚙️ Configuration", callback_data="user:admin_config"))
     if owner: controls.append(InlineKeyboardButton("🛡️ Status Settings", callback_data="user:admin_status"))
     rows = [controls[i:i + 2] for i in range(0, len(controls), 2)]
     if owner:
