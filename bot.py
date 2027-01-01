@@ -663,10 +663,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if text == "📥 Inbox":
             await inbox_command(update, context)
             return
-        if text == "💰 Earning Settings":
-            with flask_app.app_context():
-                await show_earning_settings(update.effective_message)
-            return
         if text == "📋 Premium Users":
             with flask_app.app_context():
                 users = User.query.all()
