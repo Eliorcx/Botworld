@@ -501,7 +501,7 @@ def miniapp_verify_page(ticket):
  status.textContent="Checking signed Telegram identity…";
  fetch("/api/miniapp/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:ticket,init_data:webApp.initData})})
  .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok||!data.ok)throw new Error(data.error||"Verification failed.");return data;})
- .then(()=>{card.classList.add("success");heading.textContent="Account verified";message.textContent="Your Telegram identity has been confirmed. Returning you to the bot…";status.textContent="Complete";webApp.sendData(ticket);setTimeout(()=>webApp.close(),650);})
+ .then(()=>{card.classList.add("success");heading.textContent="Account verified";message.textContent="Your Telegram identity has been confirmed. Returning you to the bot…";status.textContent="Complete";setTimeout(()=>webApp.close(),650);})
  .catch(error=>fail(error.message||"Verification failed. Please try again."));
 })();
 </script></body></html>"""
