@@ -1262,17 +1262,55 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     owner_id = child_admin_id(context)
     name = context.application.bot_data.get("botworld_name", "this bot")
+    referral_notice = None
+    inviter_notice = None
     with flask_app.app_context():
         user, created = child_user(record_id, telegram_user, referrer_id)
+        if created and user.referred_by:
+            inviter = db.session.get(BotUser, user.referred_by)
+            if inviter and inviter.bot_id == record_id and inviter.telegram_id != telegram_user.id:
+                settings = child_settings(record_id)
+                try:
+                    referral_reward = max(0.0, float(settings.get("referral_reward", 0) or 0))
+                except (TypeError, ValueError):
+                    referral_reward = 0.0
+                inviter.balance = float(inviter.balance or 0) + referral_reward
+                db.session.commit()
+                inviter_name = inviter.first_name or "User"
+                inviter_username = f"@{inviter.username}" if inviter.username else f"ID: {inviter.telegram_id}"
+                referral_notice = (
+                    f"🎉 YOU JOINED THROUGH A REFERRAL\\n\\n"
+                    f"Invited by: {inviter_name} ({inviter_username})"
+                )
+                inviter_notice = (
+                    f"🎉 NEW REFERRAL JOINED\\n\\n"
+                    f"Name: {telegram_user.full_name or 'User'}\\n"
+                    f"Username: @{telegram_user.username}" if telegram_user.username else
+                    f"🎉 NEW REFERRAL JOINED\\n\\nName: {telegram_user.full_name or 'User'}\\nUsername: Not set"
+                )
+                inviter_notice += (
+                    f"\\nUser ID: {telegram_user.id}\\n\\n"
+                    f"+{child_money(referral_reward)} added to your balance.\\n"
+                    f"New Balance: {child_money(inviter.balance)}"
+                )
         is_creator = telegram_user.id == owner_id
         first_admin_notice = is_creator and not user.admin_notice_sent
         if first_admin_notice:
             user.admin_notice_sent = True
             db.session.commit()
+    if referral_notice:
+        await message.reply_text(referral_notice)
+    if inviter_notice and user.referred_by:
+        with flask_app.app_context():
+            inviter_id = db.session.get(BotUser, user.referred_by).telegram_id
+        try:
+            await context.bot.send_message(chat_id=inviter_id, text=inviter_notice)
+        except Exception as exc:
+            log.warning("Could not notify referrer %s about new referral: %s", inviter_id, str(exc)[:180])
     if first_admin_notice:
         await message.reply_text(
-            f"👑 You have been set as the admin of {name}.\n\n"
-            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
+            f"👑 You have been set as the admin of {name}.\\n\\n"
+            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\\n"
             "This one-time notice will not appear again."
         )
     await child_menu(message, name, first_visit=created)
@@ -1720,15 +1758,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif text == "👥 Invite":
         with flask_app.app_context():
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
-            invited = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).order_by(BotUser.created_at.desc()).limit(50).all() if user else []
             count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
-            names = [f"• {p.first_name or 'User'}" + (f" (@{p.username})" if p.username else "") for p in invited]
         link = f"https://t.me/{context.application.bot.username}?start=ref_{uid}"
         await update.effective_message.reply_text(
-            "👥 YOUR INVITED USERS\n\n🚀 Invite more, earn more, withdraw more!\n\n"
-            f"Total Invites: {count}\n\n"
-            f"Your Invite Link:\n{link}\n\n"
-            + ("\n".join(names) if names else "You have not invited anyone yet."),
+            "👥 INVITE & EARN\n\n🚀 Invite people using your personal link.\n"
+            "Your successful referrals will appear in Invite Statistics.\n\n"
+            f"👥 Total Invites: {count}\n\n"
+            f"Your Invite Link:\n{link}",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("👥 Invite Statistics", callback_data="user:invite_stats")],
                 [InlineKeyboardButton("📋 Copy Invite Link", copy_text=CopyTextButton(text=link))]
