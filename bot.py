@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, generate_special_id, encrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, generate_special_id, encrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -298,6 +298,41 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             clear_flow(context)
             await send_banned_notice(q.message, ban_reason)
             return
+    if data.startswith("inbox:") and is_owner(uid):
+        parts = data.split(":")
+        if len(parts) == 3 and parts[1] == "category" and parts[2] in ("appeals", "support", "responses"):
+            await show_inbox_category(context.bot, q.message.chat_id, parts[2])
+            return
+        if len(parts) == 3 and parts[1] in ("reply", "ignore") and parts[2].isdigit():
+            item_id = int(parts[2])
+            if parts[1] == "ignore":
+                with flask_app.app_context():
+                    item = db.session.get(InboxMessage, item_id)
+                    if item and item.status == "open":
+                        item.status = "ignored"
+                        item.handled_at = utcnow()
+                        db.session.commit()
+                        category = item.category
+                    else:
+                        category = None
+                await q.message.reply_text("⏭ Message ignored. Moving to the next one.")
+                if category:
+                    await show_inbox_category(context.bot, q.message.chat_id, category)
+            else:
+                with flask_app.app_context():
+                    item = db.session.get(InboxMessage, item_id)
+                    if not item or item.status != "open":
+                        category = None
+                    else:
+                        category = item.category
+                if not category:
+                    await q.message.reply_text("This inbox message has already been handled.")
+                    return
+                clear_flow(context)
+                context.user_data["inbox_reply_id"] = item_id
+                context.user_data["state"] = "inbox_reply"
+                await q.message.reply_text("↩️ Type your reply. It will be sent to the user, then the next queued message will appear.", reply_markup=admin_kb())
+            return
     if data == "join:verify":
         with flask_app.app_context():
             user = User.query.filter_by(telegram_id=uid).first()
@@ -385,36 +420,57 @@ async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE")
     log.info("%s delivered to owner: user=%s owner_message=%s", label, user.telegram_id, sent.message_id)
     return True
 
+async def show_inbox_category(bot, chat_id, category):
+    labels = {"appeals": "BAN APPEAL", "support": "SUPPORT", "responses": "USER RESPONSE"}
+    with flask_app.app_context():
+        item = InboxMessage.query.filter_by(category=category, status="open").order_by(InboxMessage.created_at.asc(), InboxMessage.id.asc()).first()
+        if item:
+            user = db.session.get(User, item.user_id)
+            snapshot = {
+                "id": item.id, "message": item.message,
+                "created_at": item.created_at, "user_id": int(user.telegram_id) if user else None,
+                "name": (user.first_name or "User") if user else "Unknown user",
+                "username": user.username if user else None,
+                "special_id": user.special_id if user else "Unknown"
+            }
+        else:
+            snapshot = None
+    if not snapshot:
+        await bot.send_message(chat_id, f"✅ No pending {labels[category].lower()} messages.")
+        return
+    stamp = snapshot["created_at"].strftime("%d %b %Y %H:%M UTC") if snapshot["created_at"] else "Time unavailable"
+    body = (
+        f"📥 {labels[category]}\n\n"
+        f"From: {snapshot['name']}\n"
+        f"Username: @{snapshot['username'] or 'Not set'}\n"
+        f"Special User ID: {snapshot['special_id']}\n"
+        f"Telegram ID: {snapshot['user_id']}\n"
+        f"Received: {stamp}\n\n"
+        f"{snapshot['message']}"
+    )
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("↩️ Reply", callback_data=f"inbox:reply:{snapshot['id']}"),
+        InlineKeyboardButton("⏭ Ignore", callback_data=f"inbox:ignore:{snapshot['id']}")
+    ]])
+    await bot.send_message(chat_id, body[:4000], reply_markup=keyboard)
+
+
 async def inbox_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
     with flask_app.app_context():
-        support_rows = SupportMessage.query.order_by(SupportMessage.created_at.desc()).limit(15).all()
-        appeal_rows = Appeal.query.filter_by(status="open").order_by(Appeal.created_at.desc()).limit(15).all()
-        items = []
-        for row in support_rows:
-            user = db.session.get(User, row.user_id)
-            if user:
-                items.append(("SUPPORT", row.created_at, user.telegram_id, user.first_name, user.special_id, row.message))
-        for row in appeal_rows:
-            user = db.session.get(User, row.user_id)
-            if user:
-                items.append(("BAN APPEAL", row.created_at, user.telegram_id, user.first_name, user.special_id, row.message))
-        items.sort(key=lambda item: item[1] or utcnow(), reverse=True)
-        items = items[:20]
-    if not items:
-        await update.effective_message.reply_text("📥 Your inbox is empty.", reply_markup=admin_kb())
-        return
-    await update.effective_message.reply_text(f"📥 BOT WORLD INBOX\\n\\nShowing {len(items)} latest support messages and open appeals.")
-    for label, created_at, target_id, name, special_id, message in items:
-        stamp = created_at.strftime("%d %b %Y %H:%M UTC") if created_at else "Time unavailable"
-        body = f"💬 {label}\\n\\nFrom: {name or 'User'} ({special_id})\\nTelegram ID: {target_id}\\nReceived: {stamp}\\n\\n{message}"
-        await update.effective_message.reply_text(
-            body[:4000],
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{int(target_id)}")]])
-        )
-
+        counts = {
+            "appeals": InboxMessage.query.filter_by(category="appeals", status="open").count(),
+            "support": InboxMessage.query.filter_by(category="support", status="open").count(),
+            "responses": InboxMessage.query.filter_by(category="responses", status="open").count()
+        }
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"⚖️ Ban Appeals ({counts['appeals']})", callback_data="inbox:category:appeals")],
+        [InlineKeyboardButton(f"💬 Support ({counts['support']})", callback_data="inbox:category:support")],
+        [InlineKeyboardButton(f"↩️ User Responses ({counts['responses']})", callback_data="inbox:category:responses")]
+    ])
+    await update.effective_message.reply_text("📥 BOT WORLD INBOX\n\nChoose a queue. Each message is handled one at a time.", reply_markup=keyboard)
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
@@ -538,16 +594,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
                 db.session.add(SupportMessage(user_id=user.id, message=text))
+                db.session.add(InboxMessage(user_id=user.id, category="support", message=text, status="open"))
                 db.session.commit()
-                snapshot = SimpleNamespace(telegram_id=int(user.telegram_id), first_name=user.first_name,
-                                           username=user.username, special_id=user.special_id)
             clear_flow(context)
-            try:
-                await send_support_to_owner(context, snapshot, text)
-                await update.effective_message.reply_text("✅ Your support message has been saved and delivered to the BOT WORLD admin.", reply_markup=main_kb())
-            except Exception:
-                log.exception("Support message saved but owner notification failed for user %s", uid)
-                await update.effective_message.reply_text("✅ Your support message has been safely saved. The admin notification could not be sent right now; the owner can retrieve it with /inbox.", reply_markup=main_kb())
+            await update.effective_message.reply_text("✅ Your support message has been added to the BOT WORLD support queue.", reply_markup=main_kb())
         except Exception:
             db.session.rollback()
             log.exception("Could not save support message from user %s", uid)
@@ -567,16 +617,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.effective_message.reply_text("You already have an ongoing appeal.")
                     return
                 db.session.add(Appeal(user_id=user.id, message=text, status="open"))
+                db.session.add(InboxMessage(user_id=user.id, category="appeals", message=text, status="open"))
                 db.session.commit()
-                snapshot = SimpleNamespace(telegram_id=int(user.telegram_id), first_name=user.first_name,
-                                           username=user.username, special_id=user.special_id)
             clear_flow(context)
-            try:
-                await send_support_to_owner(context, snapshot, text, "BAN APPEAL")
-                await update.effective_message.reply_text("✅ Your appeal has been saved and delivered for review.")
-            except Exception:
-                log.exception("Appeal saved but owner notification failed for user %s", uid)
-                await update.effective_message.reply_text("✅ Your appeal has been safely saved. The admin notification could not be sent right now; the owner can retrieve it with /inbox.")
+            await update.effective_message.reply_text("✅ Your appeal has been added to the review queue.")
         except Exception:
             db.session.rollback()
             log.exception("Could not save appeal from user %s", uid)
@@ -620,16 +664,17 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user = User.query.filter_by(telegram_id=uid).first()
                 if not user:
                     raise RuntimeError("Your BOT WORLD account could not be found. Send /start and try again.")
-                await send_support_to_owner(context, user, text, "USER REPLY")
+                db.session.add(InboxMessage(user_id=user.id, category="responses", message=text, status="open"))
+                db.session.commit()
             clear_flow(context)
             await update.effective_message.reply_text(
-                "✅ Your reply has been delivered to the BOT WORLD admin.",
+                "✅ Your reply has been added to the BOT WORLD response queue.",
                 reply_markup=main_kb())
         except Exception:
-            log.exception("Could not deliver user reply")
+            db.session.rollback()
+            log.exception("Could not queue user reply")
             await update.effective_message.reply_text(
-                "❌ Your reply could not be delivered. Please try again.\n\n"
-                "The BOT WORLD admin delivery settings may need attention.",
+                "❌ Your reply could not be saved. Please try again.",
                 reply_markup=main_kb())
         return
 
@@ -815,6 +860,37 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("✅ Message sent successfully.", reply_markup=admin_kb())
         except Exception as exc:
             await update.effective_message.reply_text(f"Message could not be delivered: {str(exc)[:160]}", reply_markup=admin_kb())
+        return
+
+    if state == "inbox_reply" and is_owner(uid):
+        item_id = context.user_data.get("inbox_reply_id")
+        try:
+            with flask_app.app_context():
+                item = db.session.get(InboxMessage, int(item_id)) if item_id else None
+                if not item or item.status != "open":
+                    raise RuntimeError("This inbox message has already been handled.")
+                user = db.session.get(User, item.user_id)
+                if not user:
+                    raise RuntimeError("The message sender could not be found.")
+                target_id = int(user.telegram_id)
+                category = item.category
+            await context.bot.send_message(
+                chat_id=target_id,
+                text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply", callback_data=f"userreply:{uid}")]])
+            )
+            with flask_app.app_context():
+                item = db.session.get(InboxMessage, int(item_id))
+                if item and item.status == "open":
+                    item.status = "replied"
+                    item.handled_at = utcnow()
+                    db.session.commit()
+            clear_flow(context)
+            await update.effective_message.reply_text("✅ Reply sent. Moving to the next queued message.", reply_markup=admin_kb())
+            await show_inbox_category(context.bot, update.effective_chat.id, category)
+        except Exception as exc:
+            log.exception("Could not process queued inbox reply")
+            await update.effective_message.reply_text(f"❌ Reply was not sent: {str(exc)[:180]}\nThe message remains in the queue.", reply_markup=admin_kb())
         return
 
     if state == "admin_reply" and is_owner(uid):
