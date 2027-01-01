@@ -753,7 +753,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if previous:
             previous[0].cancel()
             try:
-                await context.bot.edit_message_text("♻️ PREMIUM COUNTDOWN REPLACED\n\nA new Premium activation has replaced this countdown.", chat_id=previous[1], message_id=previous[2])
+                await context.bot.edit_message_text(
+                    "♻️ This earlier Premium notice has been superseded by a new activation.",
+                    chat_id=previous[1], message_id=previous[2])
             except Exception:
                 log.exception("Could not close previous Premium countdown")
         activation_notice = (
@@ -773,8 +775,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         try:
             sent = await context.bot.send_message(chat_id=activation_target_id, text=activation_notice)
-            task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
-            countdowns[activation_target_id] = (task, sent.chat_id, sent.message_id)
         except Exception:
             log.exception("Premium activated but notification could not be delivered to user %s", activation_target_id)
         await update.effective_message.reply_text("Premium activated successfully.", reply_markup=admin_kb())
