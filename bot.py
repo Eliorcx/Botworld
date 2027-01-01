@@ -1823,10 +1823,10 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
 
 PREMIUM_EXPIRED_NOTICE = (
     "⚠️ YOUR BOT OWNER'S PREMIUM HAS EXPIRED.\n\n"
-    "This bot has been switched to normal Free-user settings. "
-    "The previous Premium configuration is safely saved. "
-    "The owner can reconfigure the bot with Free settings now, "
-    "or purchase Premium again and use Return Data to restore the previous configuration."
+    "This bot's Premium features have been stopped and its settings have been returned "
+    "to normal Free-user defaults. The owner can reconfigure the bot with Free settings.\n\n"
+    "The previous Premium configuration is securely saved. After the owner purchases Premium "
+    "again, they can use Return Data to restore the previous configuration."
 )
 
 
@@ -1859,7 +1859,9 @@ def apply_premium_expiry_resets():
                     "created_with_premium": True,
                     "expired": True,
                     "expired_at": utcnow().isoformat(),
-                    "backup": backup
+                    "backup": backup,
+                    "notice_sent_to": [],
+                    "notice_completed": False
                 }
             }
             changed.append(record.id)
@@ -1868,14 +1870,71 @@ def apply_premium_expiry_resets():
     return changed
 
 
+async def notify_premium_expiry_to_bot_users(record_id, child):
+    """Notify every known user once when this bot is downgraded after Premium expiry."""
+    with flask_app.app_context():
+        config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+        if not config:
+            return
+        settings = dict(config.settings or {})
+        lifecycle = dict(settings.get("_bw_lifecycle") or {})
+        if not lifecycle.get("expired") or lifecycle.get("notice_completed"):
+            return
+        sent_to = {int(value) for value in lifecycle.get("notice_sent_to", [])}
+        recipients = {
+            int(row.telegram_id)
+            for row in BotUser.query.filter_by(bot_id=record_id).all()
+            if row.telegram_id
+        }
+        record = db.session.get(CreatedBot, record_id)
+        owner = db.session.get(User, record.owner_id) if record else None
+        if owner:
+            recipients.add(int(owner.telegram_id))
+    notice = (
+        "⚠️ YOUR BOT OWNER'S PREMIUM HAS EXPIRED.\n\n"
+        "Your bot's Premium features have been stopped and its settings have been returned "
+        "to normal Free-user defaults. The owner must reconfigure the bot using Free-user settings.\n\n"
+        "The previous Premium configuration is securely saved and can be restored by the owner "
+        "after Premium is activated again."
+    )
+    for recipient_id in sorted(recipients - sent_to):
+        try:
+            await child.bot.send_message(chat_id=recipient_id, text=notice)
+            sent_to.add(recipient_id)
+        except Exception as exc:
+            log.warning("Premium expiry notice failed: bot=%s user=%s error=%s",
+                        record_id, recipient_id, str(exc)[:160])
+        await asyncio.sleep(0.03)
+    with flask_app.app_context():
+        config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+        if config:
+            settings = dict(config.settings or {})
+            lifecycle = dict(settings.get("_bw_lifecycle") or {})
+            lifecycle["notice_sent_to"] = sorted(sent_to)
+            lifecycle["notice_completed"] = recipients.issubset(sent_to)
+            settings["_bw_lifecycle"] = lifecycle
+            config.settings = settings
+            db.session.commit()
+
+
 async def premium_expiry_monitor(application):
-    """Periodically reset eligible bots promptly after their owner's Premium expires."""
+    """Periodically snapshot expired owners' Premium-created bots and deliver downgrade notices."""
     while True:
         try:
             await asyncio.sleep(30)
             changed = apply_premium_expiry_resets()
-            for record_id in changed:
-                log.info("Premium expired; created bot configuration was safely snapshotted and reset: bot=%s", record_id)
+            with flask_app.app_context():
+                pending_ids = [
+                    row.id for row in CreatedBot.query.filter_by(deleted=False).all()
+                    if (premium_lifecycle_for_bot(row.id).get("expired")
+                        and not premium_lifecycle_for_bot(row.id).get("notice_completed"))
+                ]
+            for record_id in sorted(set(changed + pending_ids)):
+                child = MANAGED_BOTS.get(int(record_id))
+                if child:
+                    await notify_premium_expiry_to_bot_users(record_id, child)
+                if record_id in changed:
+                    log.info("Premium expired; bot settings were snapshotted and downgraded: bot=%s", record_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -4173,7 +4232,7 @@ async def start_managed_bot(record_id: int):
 
 
 async def start_all_created_bots(application: Application):
-    """Restore every active connected bot after the BOT WORLD process starts."""
+    """Reconcile Premium expiry before restoring connected bots after a restart."""
     apply_premium_expiry_resets()
     with flask_app.app_context():
         record_ids = [
@@ -4182,7 +4241,8 @@ async def start_all_created_bots(application: Application):
         ]
     for record_id in record_ids:
         try:
-            await start_managed_bot(record_id)
+            child = await start_managed_bot(record_id)
+            await notify_premium_expiry_to_bot_users(record_id, child)
         except Exception as exc:
             log.error("Saved bot %s could not be restored: %s", record_id, str(exc)[:240])
     application.bot_data["premium_expiry_monitor"] = asyncio.create_task(
