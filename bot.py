@@ -2775,7 +2775,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not user or not gift:
                     raise ValueError("This gift code is invalid.")
                 existing = GiftCodeRedemption.query.filter_by(
-                    gift_code_id=gift.id, bot_user_id=user.id
+                    gift_code_id=gift.id, telegram_id=uid
                 ).first()
                 if existing:
                     raise ValueError("You have already used this gift code.")
@@ -2784,7 +2784,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     raise ValueError("This gift code has reached its usage limit.")
                 user.balance = (user.balance or 0) + gift.amount
                 db.session.add(GiftCodeRedemption(
-                    gift_code_id=gift.id, bot_user_id=user.id, bot_id=record_id
+                    gift_code_id=gift.id, bot_user_id=user.id, bot_id=record_id, telegram_id=uid
                 ))
                 reward = gift.amount
                 db.session.commit()
