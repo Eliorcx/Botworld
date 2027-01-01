@@ -1462,17 +1462,20 @@ async def show_child_earning_settings(message, record_id):
 
 WITHDRAWAL_FORMATS = {
 "pending": [
-"⏳ WITHDRAWAL REQUEST\n\nUSER DETAILS\n\n👤 User: {name}\n\n🆔 User ID: {user_id}\n\nWITHDRAWAL DETAILS\n\n💰 Amount: {amount}\n\n💳 Processing Fee: {fee}\n\n💵 Net Amount: {net_amount}\n\n🏦 Wallet: {wallet}\n\n📅 Date: {date}\n\n👨‍💻 Created By: {created_by}\n\n⏳ PENDING",
-"📋 WITHDRAWAL TRANSACTION\n\nTransaction ID: {transaction_id}\n\nAccount Name: {name}\n\nTelegram ID: {user_id}\n\nRequested Amount: {amount}\n\nWithdrawal Fee: {fee}\n\nAmount to Receive: {net_amount}\n\nPayment Address: {wallet}\n\nRequest Date: {date}\n\nCreated By: {created_by}\n\n⏳ PENDING APPROVAL",
-"💸 WITHDRAWAL NOTIFICATION\n\nHello {name},\n\nYour withdrawal request has been received.\n\nUser ID: {user_id}\n\nAmount: {amount}\n\nFee: {fee}\n\nYou Will Receive: {net_amount}\n\nWallet: {wallet}\n\nDate: {date}\n\nCreated By: {created_by}\n\n⏳ PROCESSING"],
+"⏳ WITHDRAWAL PENDING\nUser ID: {user_id}\nAmount: {amount}\nFee: {fee}\nNet Payout: {net_amount}\nWallet: {wallet}\nDate: {date}\nCreated By: {created_by}\nSTATUS: PENDING",
+"⏳ PENDING | ID: {user_id}\nAmount: {amount} | Fee: {fee}\nNet: {net_amount}\nWallet: {wallet}\nDate: {date}\nBy: {created_by}\nSTATUS: PENDING",
+"WITHDRAWAL\n⏳ PENDING\n{user_id}\n{amount} Amount\n{fee} Fee\n{net_amount} Net Payout\n{wallet} Wallet\n{date}\nCreated By: {created_by}\nSTATUS: PENDING"
+],
 "paid": [
-"✅ WITHDRAWAL PAID SUCCESSFULLY\n\nUSER DETAILS\n\nUser: {name}\n\nUser ID: {user_id}\n\nPAYMENT DETAILS\n\nAmount: {amount}\n\nFee: {fee}\n\nNet Amount Paid: {net_amount}\n\nWallet: {wallet}\n\nTransaction ID: {transaction_id}\n\nDate: {date}\n\nCreated By: {created_by}\n\n✅ PAID",
-"🎉 PAYMENT CONFIRMATION\n\nDear {name},\n\nYour withdrawal has been successfully processed.\n\nRequested Amount: {amount}\n\nProcessing Fee: {fee}\n\nAmount Received: {net_amount}\n\nPayment Wallet: {wallet}\n\nTransaction Reference: {transaction_id}\n\nDate: {date}\n\nCreated By: {created_by}\n\n✅ PAYMENT COMPLETED",
-"💰 WITHDRAWAL SUCCESSFUL\n\nACCOUNT INFORMATION\n\nName: {name}\n\nTelegram ID: {user_id}\n\nPAYMENT INFORMATION\n\nWithdrawal: {amount}\n\nCharges: {fee}\n\nPaid: {net_amount}\n\nDestination: {wallet}\n\nPayment Date: {date}\n\nCreated By: {created_by}\n\n✅ SUCCESSFUL"],
+"✅ WITHDRAWAL PAID\nUser ID: {user_id}\nAmount: {amount}\nFee: {fee}\nNet Payout: {net_amount}\nWallet: {wallet}\nDate: {date}\nCreated By: {created_by}\nSTATUS: PAID",
+"✅ PAID | ID: {user_id}\nAmount: {amount} | Fee: {fee}\nNet: {net_amount}\nWallet: {wallet}\nDate: {date}\nBy: {created_by}\nSTATUS: PAID",
+"WITHDRAWAL\n✅ PAID\n{user_id}\n{amount} Amount\n{fee} Fee\n{net_amount} Net Payout\n{wallet} Wallet\n{date}\nCreated By: {created_by}\nSTATUS: PAID"
+],
 "rejected": [
-"❌ WITHDRAWAL REJECTED\n\nUSER DETAILS\n\nUser: {name}\n\nUser ID: {user_id}\n\nRequested Amount: {amount}\n\nFee: {fee}\n\nWallet: {wallet}\n\nRejection Reason: {reason}\n\nDate: {date}\n\nCreated By: {created_by}\n\n❌ REJECTED",
-"⚠️ WITHDRAWAL DECLINED\n\nHello {name},\n\nUnfortunately, your withdrawal request could not be approved.\n\nAccount ID: {user_id}\n\nWithdrawal Amount: {amount}\n\nDestination Wallet: {wallet}\n\nReason: {reason}\n\nRequest Date: {date}\n\nCreated By: {created_by}\n\n❌ DECLINED",
-"🚫 WITHDRAWAL UNSUCCESSFUL\n\nUSER DETAILS\n\nName: {name}\n\nTelegram ID: {user_id}\n\nREQUEST DETAILS\n\nAmount Requested: {amount}\n\nProcessing Fee: {fee}\n\nWallet: {wallet}\n\nRejection Details: {reason}\n\nDate: {date}\n\nCreated By: {created_by}\n\n🚫 UNSUCCESSFUL"]
+"❌ WITHDRAWAL REJECTED\nUser ID: {user_id}\nAmount: {amount}\nFee: {fee}\nNet Payout: {net_amount}\nWallet: {wallet}\nDate: {date}\nCreated By: {created_by}\nSTATUS: REJECTED",
+"❌ REJECTED | ID: {user_id}\nAmount: {amount} | Fee: {fee}\nNet: {net_amount}\nWallet: {wallet}\nDate: {date}\nBy: {created_by}\nSTATUS: REJECTED",
+"WITHDRAWAL\n❌ REJECTED\n{user_id}\n{amount} Amount\n{fee} Fee\n{net_amount} Net Payout\n{wallet} Wallet\n{date}\nCreated By: {created_by}\nSTATUS: REJECTED"
+]
 }
 
 def withdrawal_settings_keyboard(settings, premium):
@@ -1511,10 +1514,9 @@ async def show_withdrawal_settings(message, context):
         reply_markup=withdrawal_settings_keyboard(settings, premium))
 
 def withdrawal_format_text(status, page, context):
-    sample = {"name":"John Doe","user_id":"123456789","amount":child_money(5000),"fee":child_money(100),
+    sample = {"user_id":"123456789","amount":child_money(5000),"fee":child_money(100),
       "net_amount":child_money(4900),"wallet":"Bank Name, Account Number","date":"01 January 2027",
-      "created_by":"@Bot_worldx_bot",
-      "transaction_id":"WD-10001","reason":"Invalid payment details"}
+      "created_by":"@YourCreatedBot"}
     return WITHDRAWAL_FORMATS[status][page].format(**sample)
 
 def withdrawal_status_text(status, withdrawal, user, context, reason="Not provided"):
@@ -1526,16 +1528,16 @@ def withdrawal_status_text(status, withdrawal, user, context, reason="Not provid
     watermark = "" if settings.get("payment_watermark_removed") else str(
         settings.get("payment_watermark_username") or "@Bot_worldx_bot"
     )
+    bot_username = str(getattr(context.bot, "username", "") or "").strip().lstrip("@")
+    created_by = "@" + bot_username if bot_username else watermark
     rendered = WITHDRAWAL_FORMATS[status][page].format(
-        name=user.first_name or "User", user_id=user.telegram_id,
+        user_id=user.telegram_id,
         amount=child_money(withdrawal.amount), fee=child_money(withdrawal.fee),
         net_amount=child_money(withdrawal.net_amount), wallet=withdrawal.account,
         date=created.strftime("%d %B %Y, %I:%M %p") if created else "Not available",
-        created_by=watermark,
-        transaction_id=f"WD-{withdrawal.id}", reason=reason)
-    if not watermark:
+        created_by=created_by)
+    if not created_by:
         rendered = re.sub(r"(?im)^.*created by:\s*.*(?:\n|$)", "", rendered)
-        rendered = re.sub(r"\n{3,}", "\n\n", rendered).strip()
     return rendered
 
 async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context, reason="Not provided", suffix=""):
@@ -4248,10 +4250,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium=bool(owner and owner.is_premium)
             payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
-            if not payment_destination and not owner_is_premium:
-                await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner has not set a Withdrawal Account.")
+            if not payment_destination:
+                await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner must configure a Payment Channel before withdrawals can be requested.")
                 return
-            needs_approval=bool(settings.get("approve_withdrawals")) or (owner_is_premium and not payment_destination)
+            # Every withdrawal is first posted as PENDING to the Payment Channel.
+            # It becomes PAID or REJECTED only after the owner reviews it.
+            needs_approval=True
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -4574,8 +4578,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if isinstance(channel, dict) and channel.get("chat_id"):
                 try:
                     await send_withdrawal_status(
-                        context.bot, int(channel["chat_id"]), "rejected", row, user, context, reason,
-                        suffix="The withdrawal amount has been returned to the user's balance."
+                        context.bot, int(channel["chat_id"]), "rejected", row, user, context, reason
                     )
                 except Exception as exc:
                     log.exception("Could not send rejected receipt to payment channel for withdrawal %s", withdrawal_id)
