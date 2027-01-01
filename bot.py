@@ -1480,23 +1480,20 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         if match:
             referrer_id = int(match.group(1))
     telegram_user = update.effective_user
-    relay_details = {
-        "id": telegram_user.id,
-        "username": telegram_user.username,
-        "first_name": telegram_user.first_name,
-        "created_bot_id": record_id,
-        "created_bot_username": context.application.bot.username,
-    }
-    ok, missing = await child_required_channels_ok(context.bot, record_id, telegram_user.id)
-    if not ok:
-        context.user_data["pending_referrer_id"] = referrer_id
-        await child_join_prompt(update.effective_message, name, context)
+
+    # Returning users already have their main menu; /start must not replace it.
+    with flask_app.app_context():
+        existing_user = BotUser.query.filter_by(
+            bot_id=record_id, telegram_id=telegram_user.id
+        ).first()
+    if existing_user:
         return
-    context.user_data.pop("pending_referrer_id", None)
-    if await child_whatsapp_prompt(update.effective_message, context):
-        context.user_data["pending_whatsapp_referrer_id"] = referrer_id
-        return
-    await open_created_bot_menu(update.effective_message, context, telegram_user, referrer_id)
+
+    # Every first-time user, including the bot owner, sees the channel list first.
+    # Membership is checked only after they press "I've Joined".
+    context.user_data["pending_referrer_id"] = referrer_id
+    context.user_data.pop("whatsapp_prompt_seen", None)
+    await child_join_prompt(update.effective_message, name, context)
 
 
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
