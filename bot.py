@@ -1482,7 +1482,7 @@ def withdrawal_settings_keyboard(settings, premium):
     ]
     if premium and has_payment_channel:
         rows.append([InlineKeyboardButton(
-            "🔴 Turn Off Auto Approve Withdrawals" if auto_approve else "🟢 Turn On Auto Approve Withdrawals",
+            "🔴 Turn Off Owner Approval" if auto_approve else "🟢 Turn On Owner Approval",
             callback_data="user:wd:approval:" + ("off" if auto_approve else "on")
         )])
     rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
@@ -1660,7 +1660,7 @@ def child_settings(record_id):
     # Legacy approve_withdrawals=True meant manual approval; the new setting is
     # explicit: auto_approve_withdrawals=True means automatically mark PAID.
     if "auto_approve_withdrawals" not in values and "approve_withdrawals" in values:
-        values["auto_approve_withdrawals"] = not bool(values.get("approve_withdrawals"))
+        values["auto_approve_withdrawals"] = bool(values.get("approve_withdrawals"))
     for key in EARNING_SETTING_KEYS:
         values.setdefault(key, 0)
     return values
@@ -3439,7 +3439,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await show_withdrawal_settings(q.message,context); return
         if action=="approval" and option in ("on","off"):
             if not premium:
-                await q.answer("Auto Approve Withdrawals is a Premium feature.",show_alert=True); return
+                await q.answer("Owner Approval is a Premium feature.",show_alert=True); return
             with flask_app.app_context():
                 config=BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
@@ -3453,7 +3453,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 values.pop("approve_withdrawals",None)
                 config.settings=values
                 db.session.commit()
-            await q.message.reply_text("✅ Auto Approve Withdrawals turned "+("ON" if option=="on" else "OFF")+".")
+            await q.message.reply_text("✅ Owner Approval turned "+("ON" if option=="on" else "OFF")+".")
             await show_withdrawal_settings(q.message,context); return
         if action=="limitremove":
             with flask_app.app_context():
