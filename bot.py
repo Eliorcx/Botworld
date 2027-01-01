@@ -2776,9 +2776,13 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         _, _, _, kind, key = data.split(":", 4)
         if key not in CHILD_MENU_ITEMS or kind not in ("keypad", "inline"): return
         context.user_data["child_state"] = f"config_rename:{kind}:{key}"
+        with flask_app.app_context():
+            style = child_settings(record_id).get("menu_style", "keypad")
+        back_markup = (InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:item:{kind}:{key}")]])
+                       if style == "inline" else ReplyKeyboardMarkup([["⬅️ Back"]], resize_keyboard=True, is_persistent=True))
         await q.message.reply_text(
             "✏️ RENAME MENU ITEM\n\nEnter the new name (maximum 48 characters).",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"user:config:item:{kind}:{key}")]])
+            reply_markup=back_markup
         )
         return
 
@@ -2813,9 +2817,13 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if uid != child_admin_id(context):
             await q.answer("Only the bot owner can change the payment watermark.", show_alert=True); return
         context.user_data["child_state"] = "config_watermark_username"
+        with flask_app.app_context():
+            style = child_settings(record_id).get("menu_style", "keypad")
+        back_markup = (InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="user:config:watermark")]])
+                       if style == "inline" else ReplyKeyboardMarkup([["⬅️ Back"]], resize_keyboard=True, is_persistent=True))
         await q.message.reply_text(
             "Enter the username to show after Created By (for example @YourBotUsername).",
-            reply_markup=ReplyKeyboardMarkup([["⬅️ Back"]], resize_keyboard=True, is_persistent=True)
+            reply_markup=back_markup
         )
         return
 
@@ -4076,18 +4084,28 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state == "config_rename:keypad" or (state and state.startswith("config_rename:")):
         if text == "⬅️ Back":
             _, kind, key = state.split(":", 2)
-            context.user_data["child_state"] = f"config_item_action:{kind}:{key}"
             with flask_app.app_context(): settings = child_settings(record_id)
-            await update.effective_message.reply_text(f"⚙️ {child_config_item_label(settings, key, kind)}\n\nWhat would you like to do?",
-                reply_markup=child_config_item_action_keyboard(settings, kind, key, "keypad"))
+            style = settings.get("menu_style", "keypad")
+            if style == "inline":
+                context.user_data["child_state"] = None
+                await update.effective_message.reply_text("Use the inline Back button to return to the menu item.")
+            else:
+                context.user_data["child_state"] = f"config_item_action:{kind}:{key}"
+                await update.effective_message.reply_text(f"⚙️ {child_config_item_label(settings, key, kind)}\n\nWhat would you like to do?",
+                    reply_markup=child_config_item_action_keyboard(settings, kind, key, "keypad"))
             return
 
     if state == "config_watermark_username" and text == "⬅️ Back":
-        context.user_data["child_state"] = "config_watermark_menu"
         with flask_app.app_context(): settings = child_settings(record_id)
+        style = settings.get("menu_style", "keypad")
         current = "Removed" if settings.get("payment_watermark_removed") else child_payment_watermark(settings)
-        await update.effective_message.reply_text(f"💳 PAYMENT WATERMARK\n\nCurrent watermark: {current}",
-            reply_markup=child_config_watermark_keyboard("keypad"))
+        if style == "inline":
+            context.user_data["child_state"] = None
+            await update.effective_message.reply_text("Use the inline Back button to return to Payment Watermark.")
+        else:
+            context.user_data["child_state"] = "config_watermark_menu"
+            await update.effective_message.reply_text(f"💳 PAYMENT WATERMARK\n\nCurrent watermark: {current}",
+                reply_markup=child_config_watermark_keyboard("keypad"))
         return
 
     if state == "config_watermark_username":
