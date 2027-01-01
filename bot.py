@@ -4200,12 +4200,24 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium=bool(owner and owner.is_premium)
             payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
-            if not payment_destination:
+            # Without a Payment Channel, Premium withdrawals must always go to
+            # the owner for manual approval, regardless of the previous toggle.
+            if owner_is_premium and not payment_destination:
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                updated_settings = dict(config.settings or {})
+                updated_settings["approve_withdrawals"] = True
+                config.settings = updated_settings
+                db.session.commit()
+                settings = updated_settings
+            if not payment_destination and not owner_is_premium:
                 await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner must configure a Payment Channel before withdrawals can be requested.")
                 return
             # Free owners always receive pending requests without premium review controls.
-            # Premium owners can enable manual approval; otherwise their requests are auto-paid.
-            needs_approval = (not owner_is_premium) or bool(settings.get("approve_withdrawals"))
+            # Premium owners require approval when enabled or when no Payment Channel exists.
+            needs_approval = (not owner_is_premium) or bool(settings.get("approve_withdrawals")) or not payment_destination
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -5586,6 +5598,16 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             payment_channel = settings.get("payment_channel")
             owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium = bool(owner and owner.is_premium)
+            if owner_is_premium and not (isinstance(payment_channel, dict) and payment_channel.get("chat_id")):
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                if not config:
+                    config = BotConfiguration(bot_id=record_id, settings={})
+                    db.session.add(config)
+                updated_settings = dict(config.settings or {})
+                updated_settings["approve_withdrawals"] = True
+                config.settings = updated_settings
+                db.session.commit()
+                settings = updated_settings
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             saved = user.saved_withdrawal_account if user else None
             gate_enabled = bool(settings.get("task_before_withdrawal_enabled"))
