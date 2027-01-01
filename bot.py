@@ -4274,8 +4274,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium=bool(owner and owner.is_premium)
             payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
-            # A missing Payment Channel forces Auto Approve ON. Once a channel
-            # exists, OFF means the request remains PENDING for owner review.
+            # With a Payment Channel configured:
+            # OFF = post PENDING directly to the channel; do not ask the owner.
+            # ON  = send the request to the owner for a decision; only then post
+            #       PAID or REJECTED to the Payment Channel.
             if owner_is_premium and not payment_destination:
                 config = BotConfiguration.query.filter_by(bot_id=record_id).first()
                 if not config:
@@ -4290,13 +4292,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             if not payment_destination and not owner_is_premium:
                 await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner must configure a Payment Channel before withdrawals can be requested.")
                 return
-            auto_approve = bool(settings.get("auto_approve_withdrawals"))
-            # Free owners retain the existing pending workflow; Premium owners
-            # use the Auto Approve switch when a Payment Channel is configured.
-            needs_approval = (not owner_is_premium) or not auto_approve
+            owner_review_required = bool(owner_is_premium and settings.get("auto_approve_withdrawals"))
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
-                status="pending" if needs_approval else "paid")
+                status="pending")
             user.balance=float(user.balance or 0)-preview["amount"]
             db.session.add(request_row); db.session.commit()
             request_id=request_row.id
@@ -4307,51 +4306,49 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             "✅ Withdrawal request submitted.\n\n"
             f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
             f"Amount to receive: {child_money(preview['net'])}\nAccount: {preview['account']}\n\n"
-            + ("Status: Pending owner approval." if needs_approval else "Status: Sent to the Payment Channel.")
+            + ("Status: Waiting for your bot owner to approve or reject." if owner_review_required
+               else "Status: PENDING — sent to the Payment Channel.")
         )
         try:
-            if needs_approval:
-                owner_text=(f"💸 WITHDRAWAL " + ("APPROVAL REQUEST" if owner_is_premium else "PENDING NOTICE") +
-                    f"\n\nUser ID: {uid}\nAmount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
-                    f"Net Amount: {child_money(preview['net'])}\nWallet: {preview['account']}\nRequest ID: {request_id}")
+            if owner_review_required:
+                owner_text=(
+                    f"💸 WITHDRAWAL APPROVAL REQUEST\n\nUser ID: {uid}\n"
+                    f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
+                    f"Net Amount: {child_money(preview['net'])}\nWallet: {preview['account']}\n"
+                    f"Request ID: {request_id}\n\nChoose Approve or Reject. "
+                    "The Payment Channel will receive only the final PAID or REJECTED receipt."
+                )
                 review_markup = InlineKeyboardMarkup([[
                     InlineKeyboardButton("✅ Approve",callback_data=f"user:withdrawreview:{request_id}:approve"),
-                    InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]]) if owner_is_premium else None
-                admin_notice = await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=review_markup)
+                    InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]])
+                admin_notice = await context.bot.send_message(
+                    chat_id=child_admin_id(context), text=owner_text, reply_markup=review_markup
+                )
                 with flask_app.app_context():
                     saved_request = db.session.get(BotWithdrawal, request_id)
                     if saved_request:
                         saved_request.admin_message_id = admin_notice.message_id
                         saved_request.admin_chat_id = admin_notice.chat_id
                         db.session.commit()
-                if payment_destination:
-                    try:
-                        await send_withdrawal_status(
-                            context.bot, payment_destination, "pending",
-                            created_withdrawal, created_user, context
-                        )
-                    except Exception as exc:
-                        log.exception("Could not send pending receipt to payment channel for withdrawal %s", request_id)
-                        try:
-                            await context.bot.send_message(
-                                chat_id=child_admin_id(context),
-                                text=f"⚠️ Withdrawal WD-{request_id} is awaiting your approval, but its pending notification could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\n\nCheck that this bot is still an administrator in the channel and can post messages."
-                            )
-                        except Exception:
-                            log.exception("Could not notify owner about failed pending payment-channel delivery for withdrawal %s", request_id)
             elif payment_destination:
                 try:
-                    await send_withdrawal_status(context.bot, payment_destination, "paid", created_withdrawal, created_user, context)
+                    await send_withdrawal_status(
+                        context.bot, payment_destination, "pending",
+                        created_withdrawal, created_user, context
+                    )
                 except Exception as exc:
-                    log.exception("Could not send paid receipt to payment channel for withdrawal %s", request_id)
+                    log.exception("Could not send pending receipt to payment channel for withdrawal %s", request_id)
                     try:
                         await context.bot.send_message(
                             chat_id=child_admin_id(context),
-                            text=f"⚠️ Withdrawal WD-{request_id} was recorded, but Telegram could not post its payment notification to the configured Payment Channel. Error: {str(exc)[:700]}\n\nCheck that the channel is still accessible and this bot can post messages there."
+                            text=f"⚠️ Withdrawal WD-{request_id} was recorded as PENDING, but its pending receipt could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\\n\\nCheck that this bot is still an administrator in the channel and can post messages."
                         )
                     except Exception:
-                        log.exception("Could not notify owner about failed paid payment-channel delivery for withdrawal %s", request_id)
-                await context.bot.send_message(chat_id=uid, text="✅ Your withdrawal has been submitted for payment.")
+                        log.exception("Could not notify owner about failed pending payment-channel delivery for withdrawal %s", request_id)
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text="⏳ Your withdrawal request is PENDING and has been sent to the Payment Channel."
+                )
         except Exception:
             log.exception("Could not route created-bot withdrawal notification")
         return
