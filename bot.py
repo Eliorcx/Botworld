@@ -5141,7 +5141,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             config=BotConfiguration.query.filter_by(bot_id=record_id).first()
             if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
             values=dict(config.settings or {})
-            values["daily_withdrawal_amount_limit" if kind=="amount" else "daily_withdrawal_count_limit"]=value
+            if kind=="amount":
+                values["daily_withdrawal_amount_limit"]=value
+                values.pop("daily_withdrawal_count_limit",None)
+            else:
+                values["daily_withdrawal_count_limit"]=value
+                values.pop("daily_withdrawal_amount_limit",None)
             config.settings=values; db.session.commit()
         context.user_data.pop("child_state",None)
         await update.effective_message.reply_text("✅ Daily withdrawal limit saved.")
