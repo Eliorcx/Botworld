@@ -1324,6 +1324,8 @@ def child_inline_menu_keyboard(settings=None):
 def child_account_summary(record_id, uid, telegram_user):
     with flask_app.app_context():
         user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+        settings = child_settings(record_id)
+        identity_status = ("Verified" if user and user.identity_verified else "Unverified") if settings.get("verification_enabled", False) else "Not required"
         balance = child_money(user.balance if user else 0)
         invite_count = BotUser.query.filter_by(bot_id=record_id, referred_by=user.id).count() if user else 0
         withdrawn_total = db.session.query(
@@ -1335,6 +1337,7 @@ def child_account_summary(record_id, uid, telegram_user):
         f"Username: @{telegram_user.username or 'Not set'}\n"
         f"Telegram ID: {uid}\n\n"
         f"💰 Balance: {balance}\n"
+        f"🛡️ Verification: {identity_status}\n"
         f"👥 Total Invites: {invite_count}\n"
         f"💸 Total Withdrawn: {child_money(withdrawn_total)}"
     )
@@ -2338,43 +2341,6 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
     )
 
 
-async def child_webapp_verified(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = update.effective_message
-    telegram_user = update.effective_user
-    if not message or not telegram_user or not message.web_app_data:
-        return
-    ticket_hash = hashlib.sha256(str(message.web_app_data.data or "").encode()).hexdigest()
-    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
-    if telegram_user.id != child_admin_id(context):
-        with flask_app.app_context():
-            runtime_settings = child_settings(record_id)
-        if runtime_settings.get("bot_active", True) is False:
-            await message.reply_text("This bot is currently stopped by its owner.")
-            return
-    referrer_id = None
-    valid = False
-    with flask_app.app_context():
-        session = MiniAppVerificationSession.query.filter_by(
-            ticket_hash=ticket_hash, bot_id=record_id,
-            telegram_id=int(telegram_user.id)
-        ).with_for_update().first()
-        now = utcnow()
-        if session and session.verified_at and not session.completed_at and session.expires_at > now:
-            session.completed_at = now
-            referrer_id = session.referrer_id
-            db.session.commit()
-            valid = True
-    if not valid:
-        await message.reply_text("❌ Verification could not be confirmed. Return to the bot and request a new link.")
-        return
-    await open_created_bot_menu(message, context, telegram_user, referrer_id)
-    with flask_app.app_context():
-        user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(telegram_user.id)).first()
-        if user:
-            user.identity_verified = True
-            db.session.commit()
-
-
 async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -2389,6 +2355,32 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         lifecycle = premium_lifecycle_for_bot(record_id)
     if lifecycle.get("expired") and query.from_user.id != child_admin_id(context):
         await query.message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
+    if (query.data or "").startswith("join:verified:"):
+        ticket = (query.data or "").split(":", 2)[2]
+        ticket_hash = hashlib.sha256(ticket.encode()).hexdigest()
+        referrer_id = None
+        valid = False
+        with flask_app.app_context():
+            session = MiniAppVerificationSession.query.filter_by(
+                ticket_hash=ticket_hash, bot_id=record_id,
+                telegram_id=int(query.from_user.id)
+            ).with_for_update().first()
+            now = utcnow()
+            if session and session.verified_at and not session.completed_at and session.expires_at > now:
+                session.completed_at = now
+                referrer_id = session.referrer_id
+                db.session.commit()
+                valid = True
+        if not valid:
+            await query.message.reply_text("❌ This verification confirmation has expired or was already used. Please restart verification.")
+            return
+        await open_created_bot_menu(query.message, context, query.from_user, referrer_id)
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(query.from_user.id)).first()
+            if user:
+                user.identity_verified = True
+                db.session.commit()
         return
     if (query.data or "") == "join:unverified":
         with flask_app.app_context():
@@ -2413,7 +2405,6 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=int(query.from_user.id)).first()
             if user:
                 user.identity_verified = False
-                user.referred_by = None
                 db.session.commit()
         return
     if (query.data or "") == "join:whatsapp_next":
@@ -5193,7 +5184,6 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
         child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
-        child.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, child_webapp_verified))
         child.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, child_user_text))
 
         initialized = False
