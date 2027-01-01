@@ -2214,12 +2214,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ "+status.title()+" withdrawal photo removed.")
             await show_withdrawal_settings(q.message,context); return
         if action=="format":
-            rows=[[InlineKeyboardButton("⏳ Pending Withdrawal Format",callback_data="user:wd:status:pending")]]
-            if premium:
-                rows += [[InlineKeyboardButton("✅ Paid Withdrawal Format",callback_data="user:wd:status:paid")],
-                         [InlineKeyboardButton("❌ Rejected Withdrawal Format",callback_data="user:wd:status:rejected")]]
-            rows.append([InlineKeyboardButton("⬅️ Withdrawal Settings",callback_data="user:admin_withdrawal")])
-            await q.message.reply_text("Which withdrawal status format would you like to set?",reply_markup=InlineKeyboardMarkup(rows)); return
+            await q.message.reply_text("Pending Withdrawal Format\n\n"+withdrawal_format_text("pending",0,context)+"\n\nFormat 1 of 3",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("CHOOSE",callback_data="user:wd:choose:pending:0")],
+                    [InlineKeyboardButton("NEXT",callback_data="user:wd:page:pending:1")]])); return
         if action=="status" and option in ("pending","paid","rejected"):
             if option!="pending" and not premium:
                 await q.answer("Paid and Rejected formats are Premium features.",show_alert=True); return
@@ -2246,6 +2244,18 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 if not config: config=BotConfiguration(bot_id=record_id,settings={}); db.session.add(config)
                 values=dict(config.settings or {}); values["withdrawal_format_"+status]=page
                 config.settings=values; db.session.commit()
+            if premium and status=="pending":
+                await q.message.edit_text("✅ Pending Withdrawal Format "+str(page+1)+" selected.\n\nNow choose your Paid Withdrawal Format.")
+                await q.message.reply_text("Paid Withdrawal Format\n\n"+withdrawal_format_text("paid",0,context)+"\n\nFormat 1 of 3",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("CHOOSE",callback_data="user:wd:choose:paid:0")],
+                        [InlineKeyboardButton("NEXT",callback_data="user:wd:page:paid:1")]])); return
+            if premium and status=="paid":
+                await q.message.edit_text("✅ Paid Withdrawal Format "+str(page+1)+" selected.\n\nNow choose your Rejected Withdrawal Format.")
+                await q.message.reply_text("Rejected Withdrawal Format\n\n"+withdrawal_format_text("rejected",0,context)+"\n\nFormat 1 of 3",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("CHOOSE",callback_data="user:wd:choose:rejected:0")],
+                        [InlineKeyboardButton("NEXT",callback_data="user:wd:page:rejected:1")]])); return
             await q.message.edit_text("✅ "+status.title()+" Withdrawal Format "+str(page+1)+" selected.")
             await show_withdrawal_settings(q.message,context); return
         if action=="approval" and option in ("on","off"):
