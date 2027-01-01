@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -1091,56 +1091,75 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
 
+
+
 # --------------------------------------------------
-# CREATED BOT RUNTIME
+# CREATED BOT USER EXPERIENCE (ADMIN PANEL EXCLUDED)
 # --------------------------------------------------
-# Each connected bot runs its own Telegram polling application inside this
-# process. Tokens remain encrypted in PostgreSQL and are decrypted only
-# immediately before the child bot is started.
-MANAGED_BOTS = {}
-MANAGED_BOTS_LOCK = asyncio.Lock()
+
+def child_user_keyboard():
+    return ReplyKeyboardMarkup([
+        ["👤 Account", "👥 Invite"],
+        ["📋 Tasks", "🎁 Bonus"],
+        ["🎟 Gift Code", "💸 Withdraw"],
+        ["💬 Support", "📊 Statistics"],
+    ], resize_keyboard=True, is_persistent=True)
 
 
-async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    name = context.application.bot_data.get("botworld_name", "this bot")
-    await update.effective_message.reply_text(
-        f"👋 Welcome to {name}!\n\n"
-        "This bot is online and powered by BOT WORLD."
-    )
+def child_money(value):
+    try:
+        return f"{float(value or 0):,.2f}"
+    except (TypeError, ValueError):
+        return "0.00"
 
 
-async def managed_bot_help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        "🤖 BOT HELP\n\n"
-        "/start — Open the welcome message\n"
-        "/help — Show available commands\n"
-        "/admin — Open the owner panel"
-    )
+def child_settings(bot_record_id):
+    config = BotConfiguration.query.filter_by(bot_id=bot_record_id).first()
+    return dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
 
 
-async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    owner_id = int(context.application.bot_data.get("botworld_owner_id", 0))
-    if not update.effective_user or update.effective_user.id != owner_id:
-        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
-        return
+def child_setting(settings, *keys, default=None):
+    for key in keys:
+        if key in settings and settings[key] is not None:
+            return settings[key]
+    return default
 
-    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
-    with flask_app.app_context():
-        record = db.session.get(CreatedBot, record_id)
-        is_active = bool(record and record.active and not record.deleted)
-        bot_name = record.name if record else context.application.bot_data.get("botworld_name", "Bot")
-        bot_username = record.username if record else ""
-    if not is_active:
-        await update.effective_message.reply_text("⚠️ This bot is currently inactive in BOT WORLD.")
-        return
 
-    await update.effective_message.reply_text(
-        f"👑 {bot_name.upper()} — ADMIN PANEL\n\n"
-        f"🤖 Bot: @{bot_username}\n"
-        "🟢 Connection: Online\n\n"
-        "Your bot is connected and responding to Telegram commands.\n"
-        "Use /start to view its welcome message or /help to view commands."
-    )
+def get_child_user(bot_record_id, tg_user, referrer_id=None):
+    user = BotUser.query.filter_by(bot_id=bot_record_id, telegram_id=tg_user.id).first()
+    created = user is None
+    if created:
+        user = BotUser(
+            bot_id=bot_record_id,
+            telegram_id=tg_user.id,
+            username=tg_user.username,
+            first_name=tg_user.first_name or "User",
+            balance=0
+        )
+        if referrer_id and int(referrer_id) != int(tg_user.id):
+            referrer = BotUser.query.filter_by(bot_id=bot_record_id, telegram_id=int(referrer_id)).first()
+            if referrer:
+                user.referred_by = referrer.id
+        db.session.add(user)
+        db.session.flush()
+    else:
+        user.username = tg_user.username
+        user.first_name = tg_user.first_name or user.first_name
+    db.session.commit()
+    return user, created
+
+
+def child_admin_id(context):
+    return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
+
+
+async def child_show_menu(message, bot_name, first_visit=False):
+    heading = f"👋 Welcome to {bot_name}!"
+    if first_visit:
+        heading += "\n\nYour account is ready. Choose an option below to get started."
+    else:
+        heading += "\n\nSelect an option below."
+    await message.reply_text(heading, reply_markup=child_user_keyboard())
 
 
 async def start_managed_bot(record_id: int):
@@ -1168,8 +1187,9 @@ async def start_managed_bot(record_id: int):
         child.bot_data["botworld_name"] = bot_name
         child.bot_data["botworld_owner_id"] = owner_telegram_id
         child.add_handler(CommandHandler("start", managed_bot_start_command))
-        child.add_handler(CommandHandler("help", managed_bot_help_command))
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
+        child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
+        child.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, child_user_text))
 
         initialized = False
         started = False
