@@ -49,7 +49,8 @@ def is_owner(uid):
 
 def clear_flow(context):
     for key in ("state", "target_user_id", "message_user_target_id", "message_user_target_name",
-                "pending_admin_message", "broadcast_audience", "support_target_id", "inbox_reply_id"):
+                "pending_admin_message", "broadcast_audience", "support_target_id", "inbox_reply_id",
+                "earning_gift_code", "earning_gift_max_uses"):
         context.user_data.pop(key, None)
 
 def appeal_markup():
@@ -304,6 +305,101 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             clear_flow(context)
             await send_banned_notice(q.message, ban_reason)
             return
+    if data.startswith("earning:"):
+        if not is_owner(uid):
+            await q.answer("Only the BOT WORLD owner can manage earning settings.", show_alert=True)
+            return
+        if data in ("earning:open", "earning:admin"):
+            if data == "earning:admin":
+                await q.message.reply_text("👑 BOT WORLD ADMIN PANEL\\n\\nChoose an action below.", reply_markup=admin_kb())
+            else:
+                with flask_app.app_context():
+                    await show_earning_settings(q.message)
+            return
+        if data == "earning:gift:list":
+            with flask_app.app_context():
+                await show_gift_codes(q.message)
+            return
+        if data.startswith("earning:gift:delete:"):
+            code_id_text = data.rsplit(":", 1)[-1]
+            if not code_id_text.isdigit():
+                return
+            with flask_app.app_context():
+                code = db.session.get(GiftCode, int(code_id_text))
+                if code:
+                    db.session.delete(code)
+                    db.session.commit()
+                    result = f"✅ Gift code {code.code} deleted."
+                else:
+                    result = "That gift code no longer exists."
+                await q.message.reply_text(result)
+                await show_gift_codes(q.message)
+            return
+        if data == "earning:gift:create":
+            context.user_data["state"] = "earning_gift_code"
+            await q.message.reply_text("🎟 Enter the new gift code. Use letters and numbers only (up to 32 characters).")
+            return
+        if data.startswith("earning:remove:"):
+            key = data.split(":")[-1]
+            if key not in ("bonus_amount", "withdrawal_fee", "withdrawal_percentage"):
+                return
+            with flask_app.app_context():
+                values = get_earning_settings()
+                values.pop(key, None)
+                save_earning_settings(values)
+            label = {
+                "bonus_amount": "Daily bonus deleted.",
+                "withdrawal_fee": "Fixed withdrawal fee removed.",
+                "withdrawal_percentage": "Withdrawal percentage removed."
+            }[key]
+            await q.message.reply_text("✅ " + label)
+            with flask_app.app_context():
+                await show_earning_settings(q.message)
+            return
+        if data.startswith("earning:switch:"):
+            key = data.split(":")[-1]
+            other = "withdrawal_percentage" if key == "withdrawal_fee" else "withdrawal_fee"
+            with flask_app.app_context():
+                values = get_earning_settings()
+                values.pop(other, None)
+                save_earning_settings(values)
+            context.user_data["state"] = "earning_" + key
+            label = "fixed withdrawal fee amount" if key == "withdrawal_fee" else "withdrawal percentage (greater than 0 and up to 100)"
+            await q.message.reply_text(f"✅ The previous withdrawal charge was turned off. Now enter the {label}.")
+            return
+        if data.startswith("earning:set:"):
+            key = data.split(":")[-1]
+            allowed = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "withdrawal_fee", "withdrawal_percentage")
+            if key not in allowed:
+                return
+            if key in ("withdrawal_fee", "withdrawal_percentage"):
+                other = "withdrawal_percentage" if key == "withdrawal_fee" else "withdrawal_fee"
+                with flask_app.app_context():
+                    values = get_earning_settings()
+                    current = values.get(other)
+                if current not in (None, "", 0, "0", 0.0):
+                    active_label = f"{child_money(current)}" if other == "withdrawal_fee" else f"{current}%"
+                    turn_off_label = "Turn Off Percentage & Continue" if other == "withdrawal_percentage" else "Turn Off Fee & Continue"
+                    await q.message.reply_text(
+                        f"⚠️ The other withdrawal charge is currently ON ({active_label}). Only one charge type can be active. Turn it off to continue.",
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(turn_off_label, callback_data=f"earning:switch:{key}")
+                        ]])
+                    )
+                    return
+            context.user_data["state"] = "earning_" + key
+            prompts = {
+                "referral_reward": "Enter the amount paid to an inviter for each successful referral.",
+                "minimum_withdrawal": "Enter the minimum withdrawal amount.",
+                "maximum_withdrawal": "Enter the maximum withdrawal amount.",
+                "bonus_amount": "Enter the daily bonus amount.",
+                "withdrawal_fee": "Enter the fixed withdrawal fee amount.",
+                "withdrawal_percentage": "Enter the withdrawal percentage (greater than 0 and up to 100)."
+            }
+            await q.message.reply_text(prompts[key])
+            return
+        return
+
     if data.startswith("bot:"):
         parts = data.split(":")
         if len(parts) == 3 and parts[1] == "noop":
@@ -659,6 +755,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if text == "📥 Inbox":
             await inbox_command(update, context)
+            return
+        if text == "💰 Earning Settings":
+            with flask_app.app_context():
+                await show_earning_settings(update.effective_message)
             return
         if text == "📋 Premium Users":
             with flask_app.app_context():
