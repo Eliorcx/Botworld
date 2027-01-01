@@ -4616,9 +4616,19 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if key == "maximum_withdrawal" and value and values.get("minimum_withdrawal") and value < float(values["minimum_withdrawal"]):
                 await update.effective_message.reply_text("Maximum withdrawal cannot be less than the current minimum.")
                 return
+            if key == "withdrawal_fee" and value > 0 and float(values.get("withdrawal_percentage") or 0) > 0:
+                await update.effective_message.reply_text(
+                    "⛔ Withdrawal Percentage is already selected. You can choose only ONE: fixed Withdrawal Fee OR Withdrawal Percentage.\n"
+                    "Remove Withdrawal Percentage first if you want to set a fixed fee."
+                )
+                return
+            if key == "withdrawal_percentage" and value > 0 and float(values.get("withdrawal_fee") or 0) > 0:
+                await update.effective_message.reply_text(
+                    "⛔ Fixed Withdrawal Fee is already selected. You can choose only ONE: fixed Withdrawal Fee OR Withdrawal Percentage.\n"
+                    "Remove Withdrawal Fee first if you want to set a percentage."
+                )
+                return
             values[key] = value
-            if key == "withdrawal_fee" and value > 0: values["withdrawal_percentage"] = 0
-            if key == "withdrawal_percentage" and value > 0: values["withdrawal_fee"] = 0
             config.settings = values
             db.session.commit()
         context.user_data.pop("child_state", None)
