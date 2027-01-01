@@ -3786,8 +3786,8 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"Account Verification: {'ON' if verification_enabled else 'OFF'}\n"
             f"Allow Unverified Users: {'YES' if allow_unverified else 'NO'}",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("▶️ Start Bot", callback_data="user:status:start"),
-                 InlineKeyboardButton("⏹ Stop Bot", callback_data="user:status:stop")],
+                [InlineKeyboardButton("🟢 Turn On Bot", callback_data="user:status:start"),
+                 InlineKeyboardButton("🔴 Turn Off Bot", callback_data="user:status:stop")],
                 [InlineKeyboardButton("✅ Turn On Verification", callback_data="user:status:verification_on"),
                  InlineKeyboardButton("❌ Turn Off Verification", callback_data="user:status:verification_off")],
                 [InlineKeyboardButton("👤 Allow Unverified Users", callback_data="user:status:allow_unverified"),
