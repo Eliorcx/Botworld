@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, AppSetting, GiftCode, GiftCodeRedemption, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -900,112 +900,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not is_owner(uid):
         clear_flow(context)
-        return
-
-    earning_numeric_states = {
-        "earning_referral_reward": ("referral_reward", "Referral reward", True),
-        "earning_minimum_withdrawal": ("minimum_withdrawal", "Minimum withdrawal", False),
-        "earning_maximum_withdrawal": ("maximum_withdrawal", "Maximum withdrawal", False),
-        "earning_bonus_amount": ("bonus_amount", "Daily bonus", False),
-        "earning_withdrawal_fee": ("withdrawal_fee", "Fixed withdrawal fee", False),
-        "earning_withdrawal_percentage": ("withdrawal_percentage", "Withdrawal percentage", False)
-    }
-    if state in earning_numeric_states:
-        key, label, allow_zero = earning_numeric_states[state]
-        try:
-            value = float(text.replace(",", "").replace("₦", "").replace("%", "").strip())
-            if value < 0 or (value == 0 and not allow_zero):
-                raise ValueError()
-            if key == "withdrawal_percentage" and value > 100:
-                raise ValueError()
-        except ValueError:
-            await update.effective_message.reply_text(
-                f"Enter a valid {'percentage from 0 to 100' if key == 'withdrawal_percentage' else 'amount' + (' (zero or greater)' if allow_zero else ' greater than zero')}."
-            )
-            return
-        with flask_app.app_context():
-            values = get_earning_settings()
-            if key == "minimum_withdrawal":
-                maximum = float(values.get("maximum_withdrawal", 0) or 0)
-                if maximum and value > maximum:
-                    await update.effective_message.reply_text("Minimum withdrawal cannot be greater than the current maximum.")
-                    return
-            if key == "maximum_withdrawal":
-                minimum = float(values.get("minimum_withdrawal", 0) or 0)
-                if minimum and value < minimum:
-                    await update.effective_message.reply_text("Maximum withdrawal cannot be less than the current minimum.")
-                    return
-            if key == "withdrawal_fee" and values.get("withdrawal_percentage") not in (None, "", 0, "0", 0.0):
-                await update.effective_message.reply_text("Remove the withdrawal percentage before setting a fixed fee.")
-                return
-            if key == "withdrawal_percentage" and values.get("withdrawal_fee") not in (None, "", 0, "0", 0.0):
-                await update.effective_message.reply_text("Remove the fixed withdrawal fee before setting a percentage.")
-                return
-            values[key] = round(value, 2)
-            if key == "withdrawal_fee":
-                values.pop("withdrawal_percentage", None)
-            elif key == "withdrawal_percentage":
-                values.pop("withdrawal_fee", None)
-            save_earning_settings(values)
-        clear_flow(context)
-        shown = f"{value:g}%" if key == "withdrawal_percentage" else child_money(value)
-        await update.effective_message.reply_text(f"✅ {label} set to {shown}.")
-        with flask_app.app_context():
-            await show_earning_settings(update.effective_message)
-        return
-
-    if state == "earning_gift_code":
-        code = text.strip().upper()
-        if not re.fullmatch(r"[A-Z0-9_-]{1,32}", code):
-            await update.effective_message.reply_text("Use 1–32 letters, numbers, underscores or hyphens for the gift code.")
-            return
-        with flask_app.app_context():
-            exists = GiftCode.query.filter(db.func.upper(GiftCode.code) == code).first()
-        if exists:
-            await update.effective_message.reply_text("That gift code already exists. Enter a different code.")
-            return
-        context.user_data["earning_gift_code"] = code
-        context.user_data["state"] = "earning_gift_max_uses"
-        await update.effective_message.reply_text("How many people can use this gift code?")
-        return
-
-    if state == "earning_gift_max_uses":
-        try:
-            max_uses = int(text.strip())
-            if max_uses < 1:
-                raise ValueError()
-        except ValueError:
-            await update.effective_message.reply_text("Enter a whole number greater than zero.")
-            return
-        context.user_data["earning_gift_max_uses"] = max_uses
-        context.user_data["state"] = "earning_gift_amount"
-        await update.effective_message.reply_text("How much should each person receive?")
-        return
-
-    if state == "earning_gift_amount":
-        try:
-            amount = float(text.replace(",", "").replace("₦", "").strip())
-            if amount <= 0:
-                raise ValueError()
-        except ValueError:
-            await update.effective_message.reply_text("Enter a gift amount greater than zero.")
-            return
-        code = context.user_data.get("earning_gift_code")
-        max_uses = context.user_data.get("earning_gift_max_uses")
-        with flask_app.app_context():
-            if not code or not max_uses or GiftCode.query.filter_by(code=code).first():
-                await update.effective_message.reply_text("Gift code setup expired or the code already exists. Start again.")
-                clear_flow(context)
-                return
-            db.session.add(GiftCode(code=code, max_uses=int(max_uses), amount=round(amount, 2)))
-            db.session.commit()
-        clear_flow(context)
-        await update.effective_message.reply_text(
-            f"✅ Gift code created successfully.\n\nCode: {code}\nMaximum users: {max_uses}\nAmount per person: {child_money(amount)}",
-            reply_markup=admin_kb()
-        )
-        with flask_app.app_context():
-            await show_gift_codes(update.effective_message)
         return
 
     if state in ("search_user", "message_user_target", "premium_user", "disable_premium", "ban_user", "unban_user"):
