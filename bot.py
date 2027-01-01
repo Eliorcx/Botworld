@@ -44,11 +44,13 @@ def clear_flow(context):
                 "pending_admin_message", "broadcast_audience", "support_target_id"):
         context.user_data.pop(key, None)
 
-def banned_notice():
-    return "🚫 YOUR BOT WORLD ACCOUNT IS BANNED\n\nYou cannot use the main menu or BOT WORLD features while this ban is active. If you believe this is a mistake, request an appeal below."
+def banned_notice(reason=None):
+    reason_text = (reason or "No reason was provided.").strip()
+    return f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\\n\\nReason: {reason_text}\\n\\nKindly request an appeal if you believe this is a mistake."
 
-def appeal_markup():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("📝 Request an Appeal", callback_data="appeal:start")]])
+async def send_banned_notice(message, reason=None):
+    await message.reply_text("🚫 Your BOT WORLD account is banned. The main menu and all BOT WORLD features are unavailable.", reply_markup=ReplyKeyboardRemove())
+    await message.reply_text(banned_notice(reason), reply_markup=appeal_markup())
 
 def get_user(tg_user):
     user = User.query.filter_by(telegram_id=int(tg_user.id)).first()
@@ -90,8 +92,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with flask_app.app_context():
         user, created = get_user(update.effective_user)
         banned = user.banned
+        reason = user.ban_reason
     if banned:
-        await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+        await send_banned_notice(update.effective_message, reason)
         return
     if created:
         await update.effective_message.reply_text("Welcome to BOT WORLD! Your account has been registered.\n\nPlease send /start again to continue.", reply_markup=ReplyKeyboardRemove())
@@ -109,7 +112,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             user = User.query.filter_by(telegram_id=update.effective_user.id).first()
             if user and user.banned:
-                await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+                await send_banned_notice(update.effective_message, user.ban_reason)
                 return
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
@@ -169,17 +172,20 @@ async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
         while True:
             remaining = max(0, int((expiry - utcnow()).total_seconds()))
             if remaining <= 0:
-                await bot.edit_message_text("⏰ PREMIUM EXPIRED\n\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
+                await bot.edit_message_text("⏰ PREMIUM EXPIRED\\n\\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
                 return
             label = remaining_label(expiry)
             try:
                 await bot.edit_message_text(
-                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {duration_label}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
+                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\\n\\nPremium is active for the selected user.\\nDuration: {duration_label}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: {label}",
                     chat_id=chat_id, message_id=message_id)
             except Exception as exc:
                 if "message is not modified" not in str(exc).lower():
                     log.debug("Countdown update: %s", exc)
             await asyncio.sleep(1)
+    except asyncio.CancelledError:
+        log.info("Premium countdown cancelled: chat=%s message=%s", chat_id, message_id)
+        raise
     except Exception:
         log.exception("Premium countdown stopped")
 
@@ -329,9 +335,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             current_user = User.query.filter_by(telegram_id=uid).first()
             is_banned = bool(current_user and current_user.banned)
+            current_reason = current_user.ban_reason if current_user else None
         if is_banned and (context.user_data.get("state") != "appeal_message" or text in sum(MAIN_MENU, [])):
             clear_flow(context)
-            await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+            await send_banned_notice(update.effective_message, current_reason)
             return
 
     if is_owner(uid) and text in sum(ADMIN_MENU, []):
@@ -550,7 +557,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 target.premium_until = None
                 target.premium_activated_by = None
-                result = "✅ Premium disabled successfully."
+                disabled_target_id = target.telegram_id
+                result = "✅ Premium disabled successfully. The countdown has been stopped and this user will not receive a Premium expiry notice."
                 notice = None
             elif state == "ban_user":
                 context.user_data["target_user_id"] = target.id
@@ -571,6 +579,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 notice = "✅ Your BOT WORLD account has been unbanned.\n\nAll limitations on your account have been lifted."
             db.session.commit()
         clear_flow(context)
+        if state == "disable_premium":
+            countdowns = context.application.bot_data.setdefault("premium_countdowns", {})
+            active_countdown = countdowns.pop(disabled_target_id, None)
+            if active_countdown:
+                task, countdown_chat_id, countdown_message_id = active_countdown
+                task.cancel()
+                try:
+                    await context.bot.edit_message_text("⏹ PREMIUM DISABLED\\n\\nPremium membership was disabled by the BOT WORLD owner. The countdown has stopped.", chat_id=countdown_chat_id, message_id=countdown_message_id)
+                except Exception:
+                    log.exception("Could not update disabled Premium countdown")
         await update.effective_message.reply_text(result, reply_markup=admin_kb())
         if notice:
             try:
@@ -595,10 +613,19 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target.premium_activated_by = int(OWNER_ID)
             db.session.commit()
         clear_flow(context)
+        countdowns = context.application.bot_data.setdefault("premium_countdowns", {})
+        previous = countdowns.pop(target.telegram_id, None)
+        if previous:
+            previous[0].cancel()
+            try:
+                await context.bot.edit_message_text("♻️ PREMIUM COUNTDOWN REPLACED\\n\\nA new Premium activation has replaced this countdown.", chat_id=previous[1], message_id=previous[2])
+            except Exception:
+                log.exception("Could not close previous Premium countdown")
         sent = await context.bot.send_message(
             chat_id=update.effective_chat.id,
-            text=f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nPremium has been activated for the selected user.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
-        context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
+            text=f"✅ PREMIUM ACTIVATED SUCCESSFULLY\\n\\nUser: {target.first_name or target.special_id} ({target.special_id})\\nDuration: {text}\\nExpiry time: {context_duration(expiry)}\\n\\n⏳ Expires in: {remaining_label(expiry)}")
+        task = context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
+        countdowns[target.telegram_id] = (task, sent.chat_id, sent.message_id)
         return
 
     if state == "ban_reason":
@@ -609,6 +636,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.effective_message.reply_text("User not found.", reply_markup=admin_kb())
                 return
             target.banned = True
+            target.ban_reason = text
             for bot in CreatedBot.query.filter_by(owner_id=target.id, deleted=False).all():
                 bot.was_active_before_ban, bot.active = bool(bot.active), False
             target_id = target.telegram_id
@@ -617,7 +645,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("✅ User banned successfully.", reply_markup=admin_kb())
         try:
             markup = appeal_markup()
-            await context.bot.send_message(target_id, f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\n\nReason: {text}\n\nIf you believe this is a mistake, you may request an appeal below.", reply_markup=markup)
+            await context.bot.send_message(target_id, "🚫 Your BOT WORLD account is banned. The main menu and all BOT WORLD features are unavailable.", reply_markup=ReplyKeyboardRemove())
+            await context.bot.send_message(target_id, banned_notice(text), reply_markup=markup)
         except Exception:
             pass
         return
@@ -691,7 +720,7 @@ async def cancel_command(update, context):
             user = User.query.filter_by(telegram_id=update.effective_user.id).first()
             if user and user.banned:
                 clear_flow(context)
-                await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+                await send_banned_notice(update.effective_message, user.ban_reason)
                 return
     clear_flow(context)
     await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(update.effective_user.id) else main_kb())
