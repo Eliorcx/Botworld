@@ -3068,7 +3068,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         else:
             menu_message = await context.bot.send_message(
                 chat_id=q.message.chat_id,
-                text=f"👋 Welcome to {name}!\\n\\nSelect an option below.",
+                text=f"👋 Welcome to {name}!\n\nSelect an option below.",
                 reply_markup=child_user_keyboard(child_settings(record_id))
             )
 
