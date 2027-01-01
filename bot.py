@@ -936,10 +936,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     clear_flow(context)
                     await update.effective_message.reply_text("This user does not have an active Premium subscription.", reply_markup=admin_kb())
                     return
-                # Preserve Premium-created bot settings before disabling Premium.
-                apply_premium_expiry_resets()
                 target.premium_until = None
                 target.premium_activated_by = None
+                # Snapshot now that the owner's Premium status is inactive.
+                apply_premium_expiry_resets()
                 disabled_target_id = target.telegram_id
                 disabled_target_name = target.first_name or "User"
                 disabled_target_special_id = target.special_id
