@@ -1764,7 +1764,6 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
              InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-            [InlineKeyboardButton("💰 Settings", callback_data="user:admin_settings")]
         ])
     )
 
@@ -1819,8 +1818,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                [InlineKeyboardButton("💰 Settings", callback_data="user:admin_settings")]
-            ])
+                ])
         )
         return
 
@@ -1830,105 +1828,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         context.user_data.pop("child_state", None)
         await show_child_channel_settings(q.message, context)
-        return
-
-    if data == "user:admin_settings":
-        if uid != child_admin_id(context):
-            await q.message.reply_text("Only this bot's owner can manage settings.")
-            return
-        context.user_data.pop("child_state", None)
-        with flask_app.app_context():
-            settings = child_settings(record_id)
-            fixed_fee = settings.get("withdrawal_fee")
-            percentage = settings.get("withdrawal_percentage")
-            # Older or manually edited settings may contain both values.
-            # Preserve the existing fixed fee and clear the percentage.
-            if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
-                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-                settings.pop("withdrawal_percentage", None)
-                if config:
-                    config.settings = settings
-                    db.session.commit()
-                percentage = None
-        fee_on = fixed_fee not in (None, "", 0, "0", 0.0)
-        percentage_on = percentage not in (None, "", 0, "0", 0.0)
-        await q.message.reply_text(
-            "💰 WITHDRAWAL SETTINGS\n\n"
-            f"Fixed Withdrawal Fee: {'ON — ' + child_money(fixed_fee) if fee_on else 'OFF'}\n"
-            f"Withdrawal Percentage: {'ON — ' + str(percentage) + '%' if percentage_on else 'OFF'}\n\n"
-            "Only one withdrawal charge mode can be active at a time.",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("➕ Set Withdrawal Fee", callback_data="user:withdrawal:set_fee"),
-                 InlineKeyboardButton("➖ Remove Withdrawal Fee", callback_data="user:withdrawal:remove_fee")],
-                [InlineKeyboardButton("➕ Set Withdrawal Percentage", callback_data="user:withdrawal:set_percentage"),
-                 InlineKeyboardButton("➖ Remove Withdrawal Percentage", callback_data="user:withdrawal:remove_percentage")],
-                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")]
-            ])
-        )
-        return
-
-    if data.startswith("user:withdrawal:"):
-        if uid != child_admin_id(context):
-            await q.message.reply_text("Only this bot's owner can manage withdrawal settings.")
-            return
-        action = data.split(":")[-1]
-        if action in ("remove_fee", "remove_percentage"):
-            key = "withdrawal_fee" if action == "remove_fee" else "withdrawal_percentage"
-            with flask_app.app_context():
-                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-                settings = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-                settings.pop(key, None)
-                if config:
-                    config.settings = settings
-                    db.session.commit()
-            await q.message.reply_text(
-                "✅ Withdrawal fee removed." if action == "remove_fee" else "✅ Withdrawal percentage removed.",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💰 Withdrawal Settings", callback_data="user:admin_settings")]])
-            )
-            return
-        if action == "set_fee":
-            with flask_app.app_context():
-                percentage = child_settings(record_id).get("withdrawal_percentage")
-            if percentage not in (None, "", 0, "0", 0.0):
-                await q.message.reply_text(
-                    f"⚠️ Withdrawal percentage is currently ON ({percentage}%). Turn it off before setting a fixed fee.",
-                    reply_markup=InlineKeyboardMarkup([[
-                        InlineKeyboardButton("Turn Off Percentage & Continue", callback_data="user:withdrawal:turn_off_percentage")
-                    ]])
-                )
-                return
-            context.user_data["child_state"] = "withdrawal_fee_amount"
-            await q.message.reply_text("💸 Enter the fixed withdrawal fee amount.")
-            return
-        if action == "set_percentage":
-            with flask_app.app_context():
-                fixed_fee = child_settings(record_id).get("withdrawal_fee")
-            if fixed_fee not in (None, "", 0, "0", 0.0):
-                await q.message.reply_text(
-                    f"⚠️ Fixed withdrawal fee is currently ON ({child_money(fixed_fee)}). Turn it off before setting a percentage.",
-                    reply_markup=InlineKeyboardMarkup([[
-                        InlineKeyboardButton("Turn Off Fee & Continue", callback_data="user:withdrawal:turn_off_fee")
-                    ]])
-                )
-                return
-            context.user_data["child_state"] = "withdrawal_percentage_amount"
-            await q.message.reply_text("📊 Enter the withdrawal percentage (greater than 0 and up to 100).")
-            return
-        if action in ("turn_off_fee", "turn_off_percentage"):
-            with flask_app.app_context():
-                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-                settings = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-                settings.pop("withdrawal_fee" if action == "turn_off_fee" else "withdrawal_percentage", None)
-                if config:
-                    config.settings = settings
-                    db.session.commit()
-            if action == "turn_off_fee":
-                context.user_data["child_state"] = "withdrawal_percentage_amount"
-                await q.message.reply_text("✅ Fixed withdrawal fee turned off. Now enter the withdrawal percentage (greater than 0 and up to 100).")
-            else:
-                context.user_data["child_state"] = "withdrawal_fee_amount"
-                await q.message.reply_text("✅ Withdrawal percentage turned off. Now enter the fixed withdrawal fee amount.")
-            return
         return
 
     if data == "user:channel_security":
@@ -2417,8 +2316,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
                  InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-                [InlineKeyboardButton("💰 Settings", callback_data="user:admin_settings")]
-            ])
+                ])
         )
         return
 
@@ -2531,43 +2429,6 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data.pop("withdraw_preview", None)
         context.user_data.pop("withdraw_account", None)
     state = context.user_data.get("child_state")
-
-    if state in ("withdrawal_fee_amount", "withdrawal_percentage_amount"):
-        if uid != owner_id:
-            context.user_data.pop("child_state", None)
-            return
-        try:
-            value = float(text.replace(",", "").replace("₦", "").replace("%", "").strip())
-            if value <= 0 or (state == "withdrawal_percentage_amount" and value > 100):
-                raise ValueError()
-        except ValueError:
-            if state == "withdrawal_percentage_amount":
-                await update.effective_message.reply_text("Enter a percentage greater than 0 and no more than 100.")
-            else:
-                await update.effective_message.reply_text("Enter a valid fixed fee amount greater than zero.")
-            return
-        with flask_app.app_context():
-            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-            if not config:
-                config = BotConfiguration(bot_id=record_id, settings={})
-                db.session.add(config)
-            settings = dict(config.settings or {})
-            if state == "withdrawal_fee_amount":
-                settings["withdrawal_fee"] = round(value, 2)
-                settings.pop("withdrawal_percentage", None)
-                confirmation = f"✅ Fixed withdrawal fee set to {child_money(value)}."
-            else:
-                settings["withdrawal_percentage"] = round(value, 2)
-                settings.pop("withdrawal_fee", None)
-                confirmation = f"✅ Withdrawal percentage set to {value:g}%."
-            config.settings = settings
-            db.session.commit()
-        context.user_data.pop("child_state", None)
-        await update.effective_message.reply_text(
-            confirmation,
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💰 Withdrawal Settings", callback_data="user:admin_settings")]])
-        )
-        return
 
     if state == "withdraw_account":
         with flask_app.app_context():
