@@ -2895,7 +2895,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 return
             settings=child_settings(record_id)
             payment_channel=settings.get("payment_channel")
-            needs_approval=bool(settings.get("approve_withdrawals")) or not payment_channel
+            owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
+            owner_is_premium=bool(owner and owner.is_premium)
+            if not payment_channel and not owner_is_premium:
+                await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner has not set a Payment Channel.")
+                return
+            needs_approval=bool(settings.get("approve_withdrawals")) or (owner_is_premium and not payment_channel)
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -3776,6 +3781,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             settings = child_settings(record_id)
             payment_channel = settings.get("payment_channel")
+            owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
+            owner_is_premium = bool(owner and owner.is_premium)
             user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
             saved = user.saved_withdrawal_account if user else None
             gate_enabled = bool(settings.get("task_before_withdrawal_enabled"))
@@ -3787,6 +3794,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 BotTaskCompletion.status == "approved",
                 BotTaskCompletion.task_key.in_(active_task_keys or ["__no_active_tasks__"])
             ).count()
+        if not payment_channel and not owner_is_premium:
+            await update.effective_message.reply_text(
+                "⚠️ Withdrawal Unavailable. The bot owner has not set a Payment Channel.",
+                reply_markup=child_user_keyboard()
+            )
+            return
         if gate_enabled and approved_tasks < required_tasks:
             await update.effective_message.reply_text(
                 f"📋 TASK REQUIREMENT BEFORE WITHDRAWAL\n\nTask Level: {approved_tasks}/{required_tasks}\n"
