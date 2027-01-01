@@ -1515,7 +1515,7 @@ async def show_withdrawal_settings(message, context):
         "💳 WITHDRAWAL SETTINGS\n\n"
         f"Withdrawal: {withdrawal_state}\n"
         f"Payment Channel: {payment_state}\n"
-        f"Auto Approve Withdrawals: {auto_state}\n"
+        f"Owner Approval: {auto_state}\n"
         f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') is not None else 'Not set'}\n"
         f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') if settings.get('daily_withdrawal_count_limit') is not None else 'Not set'}",
         reply_markup=withdrawal_settings_keyboard(settings, premium))
@@ -1657,8 +1657,7 @@ async def show_child_gift_codes(message, record_id, page=0):
 def child_settings(record_id):
     config = BotConfiguration.query.filter_by(bot_id=record_id).first()
     values = dict(config.settings or {}) if config and isinstance(config.settings, dict) else {}
-    # Legacy approve_withdrawals=True meant manual approval; the new setting is
-    # explicit: auto_approve_withdrawals=True means automatically mark PAID.
+    # Preserve the previous manual-review choice when migrating the legacy setting.
     if "auto_approve_withdrawals" not in values and "approve_withdrawals" in values:
         values["auto_approve_withdrawals"] = bool(values.get("approve_withdrawals"))
     for key in EARNING_SETTING_KEYS:
