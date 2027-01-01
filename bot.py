@@ -1462,7 +1462,7 @@ async def child_security_gate(update, context):
             if record and not record.deducted:
                 inviter = db.session.get(BotUser, record.inviter_id)
                 if inviter:
-                    inviter.balance = max(0, float(inviter.balance or 0) - float(record.reward_amount or 0))
+                    inviter.balance = float(inviter.balance or 0) - float(record.reward_amount or 0)
                     record.deducted = True
                     record.deducted_at = utcnow()
             invitee = db.session.get(BotUser, user_id)
