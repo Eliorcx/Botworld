@@ -4607,8 +4607,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data.pop("child_state", None)
         child_set_currency_context(record_id)
         await update.effective_message.reply_text(
-            f"✅ Currency set to {currency_name} ({currency_code} · {currency_symbol}).\n"
-            "The selected currency is now used by this bot wherever monetary values are displayed."
+            f"✅ Currency set to {resolved_name}.\n"
+            "The bot uses the recognised symbol where available; otherwise it displays the currency name."
         )
         await show_child_earning_settings(update.effective_message, record_id)
         return
