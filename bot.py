@@ -3,18 +3,9 @@ import logging
 import os
 import re
 from datetime import timedelta, timezone
-from telegram import (
-    InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup,
-    ReplyKeyboardRemove, Update,
-)
-from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
-    MessageHandler, filters,
-)
-from app import (
-    app as flask_app, db, User, CreatedBot, BotConfiguration,
-    generate_special_id, encrypt_token, telegram_request, utcnow,
-)
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, generate_special_id, encrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -24,7 +15,6 @@ CHANNELS = [
     ("Developer Updates", "@Elior_updates", "https://t.me/Elior_updates"),
     ("BOT WORLD Official Channel", "@botworld_official", "https://t.me/botworld_official"),
 ]
-
 MAIN_MENU = [
     ["👤 My Account", "🤖 Create Bot"],
     ["📂 My Bots", "⭐ Premium"],
@@ -36,7 +26,7 @@ ADMIN_MENU = [
     ["💎 Activate Premium", "📋 Premium Users"],
     ["➖ Disable Premium", "🚫 Ban User"],
     ["♻️ Unban User", "📢 Broadcast"],
-    ["🤖 Bot Control", "⬅️ Main Menu"],
+    ["⬅️ Main Menu"],
 ]
 CANCEL_WORDS = {"cancel", "❌ cancel", "⬅️ main menu", "main menu"}
 
@@ -50,18 +40,15 @@ def is_owner(uid):
     return bool(OWNER_ID) and str(uid) == OWNER_ID
 
 def clear_flow(context):
-    for key in ("state", "target_user_id", "message_user_target_id",
-                "message_user_target_name", "pending_admin_message",
-                "broadcast_audience"):
+    for key in ("state", "target_user_id", "message_user_target_id", "message_user_target_name",
+                "pending_admin_message", "broadcast_audience", "support_target_id"):
         context.user_data.pop(key, None)
 
 def get_user(tg_user):
     user = User.query.filter_by(telegram_id=int(tg_user.id)).first()
     if not user:
-        user = User(
-            telegram_id=int(tg_user.id), special_id=generate_special_id(),
-            username=tg_user.username, first_name=tg_user.first_name or "User",
-        )
+        user = User(telegram_id=int(tg_user.id), special_id=generate_special_id(),
+                    username=tg_user.username, first_name=tg_user.first_name or "User")
         db.session.add(user)
         db.session.commit()
         return user, True
@@ -77,7 +64,7 @@ async def membership_ok(bot, uid):
             if member.status not in ("member", "administrator", "creator"):
                 return False
         except Exception as exc:
-            log.warning("Could not verify membership in %s: %s", channel, exc)
+            log.warning("Membership verification failed for %s: %s", channel, exc)
             return False
     return True
 
@@ -85,16 +72,10 @@ async def join_prompt(target):
     rows = [[InlineKeyboardButton("Join " + name, url=url)] for name, _, url in CHANNELS]
     rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")])
     message = "👋 Welcome to BOT WORLD!\n\nPlease join both required channels, then press I've Joined."
-    if hasattr(target, "edit_message_text"):
-        await target.edit_message_text(message, reply_markup=InlineKeyboardMarkup(rows))
-    else:
-        await target.reply_text(message, reply_markup=InlineKeyboardMarkup(rows))
+    await target.reply_text(message, reply_markup=InlineKeyboardMarkup(rows))
 
 async def main_menu(target):
-    await target.reply_text(
-        "🌍 WELCOME TO BOT WORLD!\n\nCreate and manage your own Telegram bots from one place.\n\nSelect an option below.",
-        reply_markup=main_kb(),
-    )
+    await target.reply_text("🌍 WELCOME TO BOT WORLD!\n\nCreate and manage your own Telegram bots from one place.\n\nSelect an option below.", reply_markup=main_kb())
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     clear_flow(context)
@@ -102,14 +83,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     with flask_app.app_context():
         user, created = get_user(update.effective_user)
-        if user.banned:
-            await update.effective_message.reply_text("Your account has been banned. All features have been stopped.")
-            return
+        banned = user.banned
+    if banned:
+        await update.effective_message.reply_text("Your BOT WORLD account is banned.")
+        return
     if created:
-        await update.effective_message.reply_text(
-            "Welcome to BOT WORLD! Your account has been registered.\n\nPlease send /start again to continue.",
-            reply_markup=ReplyKeyboardRemove(),
-        )
+        await update.effective_message.reply_text("Welcome to BOT WORLD! Your account has been registered.\n\nPlease send /start again to continue.", reply_markup=ReplyKeyboardRemove())
         return
     if not await membership_ok(context.bot, update.effective_user.id):
         await join_prompt(update.effective_message)
@@ -121,27 +100,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("You are not authorized to use this command.")
         return
-    await update.effective_message.reply_text(
-        "👑 BOT WORLD ADMIN PANEL\n\nChoose an action. All admin controls are available below.",
-        reply_markup=admin_kb(),
-    )
-
-async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    await q.answer()
-    if q.data != "join:verify":
-        return
-    clear_flow(context)
-    uid = q.from_user.id
-    with flask_app.app_context():
-        user = User.query.filter_by(telegram_id=uid).first()
-        if not user or user.banned:
-            await q.edit_message_text("Your account is unavailable.")
-            return
-    if await membership_ok(context.bot, uid):
-        await q.edit_message_text("Membership verified. Send /start to open BOT WORLD.")
-    else:
-        await q.answer("Kindly join all channels first.", show_alert=True)
+    await update.effective_message.reply_text("👑 BOT WORLD ADMIN PANEL\n\nChoose an action below.", reply_markup=admin_kb())
 
 def find_user(term):
     value = term.strip()
@@ -152,54 +111,147 @@ def find_user(term):
         (db.func.lower(User.username) == username.lower())
     ).first()
 
-async def show_user(update, target):
+def user_details(target, number=1):
     total = CreatedBot.query.filter_by(owner_id=target.id).count()
     active = CreatedBot.query.filter_by(owner_id=target.id, deleted=False, active=True).count()
     expiry = target.premium_until
     if expiry and expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
-    expiry_text = expiry.strftime("%d %B %Y, %H:%M UTC") if expiry else "No active expiry"
-    await update.effective_message.reply_text(
-        f"👤 USER DETAILS\n\nName: {target.first_name or 'Unknown'}\n"
+    expiry_text = expiry.strftime("%d %B %Y, %I:%M:%S %p UTC") if expiry else "Not applicable"
+    return (
+        f"{number}. 👤 USER DETAILS\n\n"
+        f"Name: {target.first_name or 'Unknown'}\n"
         f"Username: @{target.username}" if target.username else
-        f"👤 USER DETAILS\n\nName: {target.first_name or 'Unknown'}\nUsername: Not set"
-    )
-    await update.effective_message.reply_text(
-        f"Special User ID: {target.special_id}\nTelegram ID: {target.telegram_id}\n"
+        f"{number}. 👤 USER DETAILS\n\nName: {target.first_name or 'Unknown'}\nUsername: Not set"
+    ) + (
+        f"\n\nSpecial User ID: {target.special_id}\nTelegram ID: {target.telegram_id}\n"
         f"Total Bots: {total}\nActive Bots: {active}\n"
         f"Plan: {'Premium' if target.is_premium else 'Free'}\n"
         f"Premium Expiry: {expiry_text}\nStatus: {'Banned' if target.banned else 'Active'}"
     )
 
+def parse_duration(value):
+    match = re.fullmatch(r"\s*(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?)\s*", value.lower())
+    if not match:
+        return None
+    amount, unit = int(match.group(1)), match.group(2)
+    if amount < 1 or amount > 315360000:
+        return None
+    if unit in ("s", "sec", "secs", "second", "seconds"):
+        return timedelta(seconds=amount)
+    if unit in ("m", "min", "mins", "minute", "minutes"):
+        return timedelta(minutes=amount)
+    if unit in ("h", "hr", "hrs", "hour", "hours"):
+        return timedelta(hours=amount)
+    if unit in ("d", "day", "days"):
+        return timedelta(days=amount)
+    if unit in ("w", "week", "weeks"):
+        return timedelta(weeks=amount)
+    if unit in ("month", "months"):
+        return timedelta(days=30 * amount)
+    return None
+
+async def countdown_message(bot, chat_id, message_id, expiry):
+    try:
+        while True:
+            now = utcnow()
+            remaining = (expiry - now).total_seconds()
+            if remaining <= 0:
+                await bot.edit_message_text("⏰ PREMIUM EXPIRED\n\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
+                return
+            seconds = int(remaining)
+            days, seconds = divmod(seconds, 86400)
+            hours, seconds = divmod(seconds, 3600)
+            minutes, seconds = divmod(seconds, 60)
+            label = f"{days}d {hours:02}h {minutes:02}m {seconds:02}s" if days else f"{hours:02}h {minutes:02}m {seconds:02}s"
+            try:
+                await bot.edit_message_text(
+                    f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nDuration: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
+                    chat_id=chat_id, message_id=message_id)
+            except Exception as exc:
+                if "message is not modified" not in str(exc).lower():
+                    log.debug("Countdown update: %s", exc)
+            await asyncio.sleep(1)
+    except Exception:
+        log.exception("Premium countdown stopped")
+
+def context_duration(expiry):
+    return expiry.strftime("%d %B %Y, %I:%M:%S %p UTC")
+
 async def begin_action(update, context, action):
     clear_flow(context)
-    if action == "🔎 Search User":
-        context.user_data["state"] = "search_user"
-        prompt = "Send the username, Telegram ID, or Special User ID to search."
-    elif action == "✉️ Message User":
-        context.user_data["state"] = "message_user_target"
-        prompt = "Send the recipient's username, Telegram ID, or Special User ID."
-    elif action == "💎 Activate Premium":
-        context.user_data["state"] = "premium_user"
-        prompt = "Send the user's Special User ID."
-    elif action == "➖ Disable Premium":
-        context.user_data["state"] = "disable_premium"
-        prompt = "Send the user's Special User ID to disable Premium."
-    elif action == "🚫 Ban User":
-        context.user_data["state"] = "ban_user"
-        prompt = "Send the user's Special User ID to ban."
-    elif action == "♻️ Unban User":
-        context.user_data["state"] = "unban_user"
-        prompt = "Send the user's Special User ID to unban."
-    elif action == "📢 Broadcast":
-        context.user_data["state"] = "broadcast_message"
-        prompt = "Send the broadcast message. It will go to all non-banned BOT WORLD users."
-    elif action == "🤖 Bot Control":
-        context.user_data["state"] = "control_bot"
-        prompt = "Send the username of the connected bot you want to control."
-    else:
+    prompts = {
+        "🔎 Search User": ("search_user", "Enter Telegram ID, Special User ID, or username."),
+        "✉️ Message User": ("message_user_target", "Enter the recipient's Telegram ID, Special User ID, or username."),
+        "💎 Activate Premium": ("premium_user", "Enter the user's Special User ID, Telegram ID, or username."),
+        "➖ Disable Premium": ("disable_premium", "Enter the user's ID, Special User ID, or username."),
+        "🚫 Ban User": ("ban_user", "Enter the user's ID, Special User ID, or username."),
+        "♻️ Unban User": ("unban_user", "Enter the user's ID, Special User ID, or username."),
+        "📢 Broadcast": ("broadcast_audience", "Where should this broadcast go?"),
+    }
+    if action not in prompts:
         return
-    await update.effective_message.reply_text(prompt, reply_markup=admin_kb())
+    context.user_data["state"], prompt = prompts[action]
+    if action == "📢 Broadcast":
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("Created-bot owners", callback_data="broadcast:owners")],
+            [InlineKeyboardButton("All BOT WORLD users", callback_data="broadcast:all")],
+            [InlineKeyboardButton("Both", callback_data="broadcast:both")],
+        ])
+        await update.effective_message.reply_text(prompt, reply_markup=kb)
+    else:
+        await update.effective_message.reply_text(prompt, reply_markup=admin_kb())
+
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    data = q.data or ""
+    uid = q.from_user.id
+    if data == "join:verify":
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=uid).first()
+            if not user or user.banned:
+                await q.edit_message_text("Your account is unavailable.")
+                return
+        if await membership_ok(context.bot, uid):
+            await q.edit_message_text("Membership verified. Send /start to open BOT WORLD.")
+        else:
+            await q.answer("Kindly join all channels first.", show_alert=True)
+        return
+    if data.startswith("broadcast:") and is_owner(uid):
+        audience = data.split(":", 1)[1]
+        context.user_data["broadcast_audience"] = audience
+        context.user_data["state"] = "broadcast_message"
+        await q.edit_message_text("Now send the broadcast message.")
+        return
+    if data.startswith("adminreply:") and is_owner(uid):
+        target_id = int(data.split(":", 1)[1])
+        context.user_data["support_target_id"] = target_id
+        context.user_data["state"] = "admin_reply"
+        await q.message.reply_text("Send your reply to this user.", reply_markup=admin_kb())
+        return
+    if data.startswith("appeal:"):
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=uid).first()
+            if not user or not user.banned:
+                await q.answer("This appeal option is not available.", show_alert=True)
+                return
+            open_appeal = Appeal.query.filter_by(user_id=user.id, status="open").first()
+            if open_appeal:
+                await q.answer("You already have an ongoing appeal.", show_alert=True)
+                return
+            context.user_data["state"] = "appeal_message"
+        await q.message.reply_text("Please enter your appeal message.")
+        return
+
+async def send_support_to_owner(context, user, message, label="SUPPORT MESSAGE"):
+    if not OWNER_ID:
+        return
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply to user", callback_data=f"adminreply:{user.telegram_id}")]])
+    await context.bot.send_message(
+        chat_id=int(OWNER_ID),
+        text=f"💬 {label}\n\nFrom: {user.first_name or 'User'}\nUsername: @{user.username or 'Not set'}\nSpecial ID: {user.special_id}\nTelegram ID: {user.telegram_id}\n\n{message}",
+        reply_markup=markup)
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
@@ -209,8 +261,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
-    # A menu selection always terminates the previous flow before starting another.
-    if is_owner(uid) and text in ADMIN_MENU[0] + ADMIN_MENU[1] + ADMIN_MENU[2] + ADMIN_MENU[3] + ADMIN_MENU[4]:
+    if is_owner(uid) and text in sum(ADMIN_MENU, []):
         clear_flow(context)
         if text == "⬅️ Main Menu":
             await update.effective_message.reply_text("BOT WORLD main menu.", reply_markup=main_kb())
@@ -218,29 +269,19 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if text == "📋 Premium Users":
             with flask_app.app_context():
                 users = User.query.all()
-                premium_users = []
-                for user in users:
-                    if user.is_premium:
-                        expiry = user.premium_until
-                        if expiry and expiry.tzinfo is None:
-                            expiry = expiry.replace(tzinfo=timezone.utc)
-                        expiry_text = expiry.strftime("%d %b %Y, %H:%M UTC") if expiry else "Unknown"
-                        premium_users.append(f"• {user.first_name or 'Unknown'}"
-                                             f"{' (@' + user.username + ')' if user.username else ''}\n"
-                                             f"  ID: {user.special_id}\n  Expires: {expiry_text}")
-            pages = ["💎 ACTIVE PREMIUM USERS\n\n" + "\n\n".join(premium_users[i:i+25])
-                     for i in range(0, len(premium_users), 25)]
-            if not pages:
-                pages = ["💎 There are currently no active Premium users."]
-            for page in pages:
-                await update.effective_message.reply_text(page, reply_markup=admin_kb())
+                rows = []
+                for index, user in enumerate([u for u in users if u.is_premium], 1):
+                    rows.append(user_details(user, index))
+            if not rows:
+                rows = ["No active Premium users."]
+            for start in range(0, len(rows), 10):
+                await update.effective_message.reply_text("💎 PREMIUM USERS\n\n" + "\n\n────────────\n\n".join(rows[start:start+10]), reply_markup=admin_kb())
             return
         await begin_action(update, context, text)
         return
 
     state = context.user_data.get("state")
     if not state:
-        # Main menu buttons are handled here too, so no inline main menu is used.
         if text in sum(MAIN_MENU, []):
             clear_flow(context)
             if text == "👤 My Account":
@@ -251,48 +292,101 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     expiry = user.premium_until
                     if expiry and expiry.tzinfo is None:
                         expiry = expiry.replace(tzinfo=timezone.utc)
+                    expiry_text = expiry.strftime("%d %B %Y, %I:%M:%S %p UTC") if expiry else "Not applicable"
                     await update.effective_message.reply_text(
-                        f"👤 MY ACCOUNT\n\nSpecial User ID: {user.special_id}\n"
-                        f"Telegram ID: {user.telegram_id}\nPlan: {'Premium' if user.is_premium else 'Free'}\n"
-                        f"Premium Expiry: {expiry.strftime('%d %B %Y, %H:%M UTC') if expiry else 'Not applicable'}",
-                        reply_markup=main_kb())
+                        f"👤 MY ACCOUNT\n\n┌────────────────────┐\n"
+                        f"🆔 Special User ID\n{user.special_id}\n\n"
+                        f"📱 Telegram ID\n{user.telegram_id}\n"
+                        f"└────────────────────┘\n\n"
+                        f"💳 Plan: {'💎 Premium' if user.is_premium else '🆓 Free'}\n"
+                        f"⏰ Premium Expiry: {expiry_text}", reply_markup=main_kb())
             elif text == "🤖 Create Bot":
                 context.user_data["state"] = "connect_token"
                 await update.effective_message.reply_text(
-                    "Open @BotFather, create a bot, then send its API token here.", reply_markup=main_kb())
+                    "🤖 HOW TO CREATE AND CONNECT YOUR BOT\n\n"
+                    "1. Open @BotFather on Telegram.\n"
+                    "2. Press Start, then send /newbot.\n"
+                    "3. Enter a display name for your bot.\n"
+                    "4. Choose a unique username ending in bot (for example, MyExampleBot).\n"
+                    "5. BotFather will generate an API token. Copy it and keep it private.\n"
+                    "6. Return to this BOT WORLD chat and paste the token here.\n\n"
+                    "BOT WORLD will validate the token and connect your bot.\n\n"
+                    "Send /cancel to close this step.", reply_markup=main_kb())
             elif text == "📂 My Bots":
                 with flask_app.app_context():
                     user = User.query.filter_by(telegram_id=uid).first()
-                    bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).all() if user else []
-                    listing = "\n\n".join(f"🤖 {b.name}\n@{b.username}\nStatus: {'Active' if b.active else 'Stopped'}" for b in bots)
-                await update.effective_message.reply_text(listing or "You haven't connected any bots yet.", reply_markup=main_kb())
+                    bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all() if user else []
+                    listing = "\n\n".join(f"🤖 {i}. {b.name}\n@{b.username}\nStatus: {'🟢 Active' if b.active else '🔴 Stopped'}" for i, b in enumerate(bots, 1))
+                    premium_count = User.query.filter(User.premium_until.isnot(None)).count()
+                await update.effective_message.reply_text(
+                    (listing or "You haven't connected any bots yet.") +
+                    f"\n\n💎 Premium users: {premium_count}", reply_markup=main_kb())
             elif text == "⭐ Premium":
                 await update.effective_message.reply_text(
-                    "⭐ BOT WORLD PREMIUM\n\n• Unlimited bot creation\n• No BOT WORLD watermark\n"
-                    "• Customizable statistics\n• No channel restrictions\n\nContact @Elior_plus.",
-                    reply_markup=main_kb())
+                    "⭐ BOT WORLD PREMIUM\n\n"
+                    "✨ Unlimited bot creation\n🚫 No BOT WORLD watermark\n"
+                    "📊 Customizable statistics\n🔓 No channel restrictions\n\n"
+                    "Upgrade your BOT WORLD experience.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💎 PURCHASE PREMIUM — @Elior_plus", url="https://t.me/Elior_plus")]]))
             elif text == "📊 Statistics":
                 with flask_app.app_context():
-                    await update.effective_message.reply_text(
-                        f"📊 BOT WORLD STATISTICS\n\nUsers: {User.query.count()}\n"
-                        f"Bots created: {CreatedBot.query.count()}",
-                        reply_markup=main_kb())
+                    total_users = User.query.count()
+                    total_created = CreatedBot.query.count()
+                    total_deleted = CreatedBot.query.filter_by(deleted=True).count()
+                    total_premium = sum(1 for u in User.query.all() if u.is_premium)
+                await update.effective_message.reply_text(
+                    f"📊 BOT WORLD STATISTICS\n\n👥 Total Users: {total_users}\n"
+                    f"🤖 Total Bots Created: {total_created}\n🗑 Total Bots Deleted: {total_deleted}\n"
+                    f"💎 Active Premium Users: {total_premium}", reply_markup=main_kb())
             elif text == "💬 Support":
-                await update.effective_message.reply_text("💬 Contact BOT WORLD Support: @Elior_plus", reply_markup=main_kb())
+                context.user_data["state"] = "support_message"
+                await update.effective_message.reply_text("💬 BOT WORLD SUPPORT\n\nSend your message here. Our admin will receive it and can reply directly.", reply_markup=main_kb())
             elif text == "📢 Promotion":
-                await update.effective_message.reply_text("📢 Promotion: Coming Soon.", reply_markup=main_kb())
+                await update.effective_message.reply_text("Coming Soon", reply_markup=main_kb())
         return
 
-    if text.lower() in CANCEL_WORDS:
+    if text.lower() in CANCEL_WORDS or text.lower() == "/cancel":
         clear_flow(context)
-        await update.effective_message.reply_text(
-            "Session closed. Choose a new action.", reply_markup=admin_kb() if is_owner(uid) else main_kb())
+        await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(uid) else main_kb())
         return
 
-    if state == "connect_token":
+    if state == "support_message" and not is_owner(uid):
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=uid).first()
+            if not user:
+                return
+            record = SupportMessage(user_id=user.id, message=text)
+            db.session.add(record)
+            db.session.commit()
+            try:
+                await send_support_to_owner(context, user, text)
+            except Exception:
+                log.exception("Could not forward support message")
+        clear_flow(context)
+        await update.effective_message.reply_text("✅ Your support message has been sent to the BOT WORLD admin.", reply_markup=main_kb())
+        return
+
+    if state == "appeal_message" and not is_owner(uid):
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=uid).first()
+            if not user or not user.banned:
+                clear_flow(context)
+                return
+            appeal = Appeal(user_id=user.id, message=text, status="open")
+            db.session.add(appeal)
+            db.session.commit()
+            try:
+                await send_support_to_owner(context, user, text, "BAN APPEAL")
+            except Exception:
+                log.exception("Could not forward appeal")
+        clear_flow(context)
+        await update.effective_message.reply_text("✅ Your appeal has been sent for review.")
+        return
+
+    if state == "connect_token" and not is_owner(uid):
         clear_flow(context)
         if len(text) > 200 or not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", text):
-            await update.effective_message.reply_text("That token format doesn't look valid. Open Create Bot and try again.", reply_markup=main_kb())
+            await update.effective_message.reply_text("That token format doesn't look valid. Open Create Bot and follow the numbered guide.", reply_markup=main_kb())
             return
         with flask_app.app_context():
             user = User.query.filter_by(telegram_id=uid).first()
@@ -317,9 +411,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.session.rollback()
                 await update.effective_message.reply_text(f"Could not connect this bot: {str(exc)[:180]}", reply_markup=main_kb())
                 return
-        await update.effective_message.reply_text(
-            f"✅ BOT CONNECTED\n\nName: {item.name}\nUsername: @{item.username}",
-            reply_markup=main_kb())
+        await update.effective_message.reply_text(f"✅ BOT CONNECTED\n\nName: {item.name}\nUsername: @{item.username}", reply_markup=main_kb())
         return
 
     if not is_owner(uid):
@@ -328,151 +420,141 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if state in ("search_user", "message_user_target", "premium_user", "disable_premium", "ban_user", "unban_user"):
         with flask_app.app_context():
-            target = find_user(text) if state in ("search_user", "message_user_target") else User.query.filter_by(special_id=text.upper()).first()
+            target = find_user(text)
             if not target:
-                await update.effective_message.reply_text("User Not Found. Send another ID or choose a different admin action.", reply_markup=admin_kb())
+                await update.effective_message.reply_text("User not found. Try the Telegram ID, Special User ID, or username again.", reply_markup=admin_kb())
                 return
             if state == "search_user":
                 clear_flow(context)
-                await show_user(update, target)
-                await update.effective_message.reply_text("Admin panel.", reply_markup=admin_kb())
+                await update.effective_message.reply_text(user_details(target), reply_markup=admin_kb())
                 return
             if state == "message_user_target":
                 context.user_data["message_user_target_id"] = target.telegram_id
                 context.user_data["message_user_target_name"] = target.first_name or target.username or target.special_id
                 context.user_data["state"] = "message_user_content"
-                await update.effective_message.reply_text(
-                    f"Recipient: {context.user_data['message_user_target_name']}\nNow send the exact message. It will be shown for confirmation before delivery.",
-                    reply_markup=admin_kb())
+                await update.effective_message.reply_text(f"User found: {target.first_name} ({target.special_id})\nNow enter the message to send.", reply_markup=admin_kb())
                 return
             if state == "premium_user":
                 context.user_data["target_user_id"] = target.id
                 context.user_data["state"] = "premium_duration"
-                await update.effective_message.reply_text("Enter duration, e.g. 30 minutes, 2 hours, 7 days, 2 weeks, or 1 month.", reply_markup=admin_kb())
+                await update.effective_message.reply_text("Enter Premium duration, e.g. 1 second, 30 seconds, 5 minutes, 2 hours, 7 days, or 1 month.", reply_markup=admin_kb())
                 return
             target_id = target.telegram_id
             if state == "disable_premium":
                 target.premium_until = None
-                result, notice = "Premium disabled. User returned to Free.", "Your BOT WORLD Premium membership has been disabled."
+                result = "✅ Premium disabled successfully."
+                notice = None
             elif state == "ban_user":
-                target.banned = True
-                for bot in CreatedBot.query.filter_by(owner_id=target.id, deleted=False).all():
-                    bot.was_active_before_ban, bot.active = bool(bot.active), False
-                result, notice = "User banned.", "Your BOT WORLD account has been banned."
+                context.user_data["target_user_id"] = target.id
+                context.user_data["state"] = "ban_reason"
+                await update.effective_message.reply_text("Enter the reason for banning this user.", reply_markup=admin_kb())
+                return
             else:
                 target.banned = False
                 for bot in CreatedBot.query.filter_by(owner_id=target.id, deleted=False).all():
                     if bot.was_active_before_ban:
                         bot.active = True
                     bot.was_active_before_ban = False
-                result, notice = "User unbanned.", "Your BOT WORLD account has been unbanned."
+                result = "✅ User unbanned successfully."
+                notice = "✅ Your BOT WORLD account has been unbanned.\n\nAll limitations on your account have been lifted."
             db.session.commit()
         clear_flow(context)
         await update.effective_message.reply_text(result, reply_markup=admin_kb())
-        try:
-            await context.bot.send_message(target_id, notice)
-        except Exception:
-            pass
+        if notice:
+            try:
+                await context.bot.send_message(target_id, notice)
+            except Exception:
+                pass
         return
 
     if state == "premium_duration":
         duration = parse_duration(text)
         if not duration:
-            await update.effective_message.reply_text("Duration not recognized. Try 30 minutes, 2 hours, 7 days, 2 weeks, or 1 month.", reply_markup=admin_kb())
+            await update.effective_message.reply_text("Duration not recognized. Try 1 second, 30 seconds, 5 minutes, 2 hours, or 7 days.", reply_markup=admin_kb())
             return
         with flask_app.app_context():
             target = db.session.get(User, context.user_data.get("target_user_id"))
             if not target:
                 clear_flow(context)
-                await update.effective_message.reply_text("User Not Found.", reply_markup=admin_kb())
+                await update.effective_message.reply_text("User not found.", reply_markup=admin_kb())
                 return
-            current = target.premium_until
-            if current and current.tzinfo is None:
-                current = current.replace(tzinfo=timezone.utc)
-            target.premium_until = max(current, utcnow()) + duration if current else utcnow() + duration
-            target_id = target.telegram_id
-            expiry = target.premium_until.strftime("%d %B %Y, %H:%M UTC")
+            expiry = utcnow() + duration
+            target.premium_until = expiry
             db.session.commit()
         clear_flow(context)
-        await update.effective_message.reply_text("✅ Premium activated.\nExpiry: " + expiry, reply_markup=admin_kb())
+        sent = await update.effective_message.reply_text(
+            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nDuration: {text}\n\n⏳ Expires in: calculating…",
+            reply_markup=admin_kb())
+        context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry))
+        return
+
+    if state == "disable_premium":
+        clear_flow(context)
+        return
+
+    if state == "ban_reason":
+        with flask_app.app_context():
+            target = db.session.get(User, context.user_data.get("target_user_id"))
+            if not target:
+                clear_flow(context)
+                await update.effective_message.reply_text("User not found.", reply_markup=admin_kb())
+                return
+            target.banned = True
+            for bot in CreatedBot.query.filter_by(owner_id=target.id, deleted=False).all():
+                bot.was_active_before_ban, bot.active = bool(bot.active), False
+            target_id = target.telegram_id
+            db.session.commit()
+        clear_flow(context)
+        await update.effective_message.reply_text("✅ User banned successfully.", reply_markup=admin_kb())
         try:
-            await context.bot.send_message(target_id, "💎 Your BOT WORLD Premium membership has been activated.\nExpiry: " + expiry)
+            markup = InlineKeyboardMarkup([[InlineKeyboardButton("📝 Request an Appeal", callback_data="appeal:start")]])
+            await context.bot.send_message(target_id, f"🚫 YOUR BOT WORLD ACCOUNT HAS BEEN BANNED\n\nReason: {text}\n\nIf you believe this is a mistake, you may request an appeal below.", reply_markup=markup)
         except Exception:
             pass
         return
 
     if state == "message_user_content":
-        context.user_data["pending_admin_message"] = text
-        context.user_data["state"] = "message_user_confirm"
-        target_name = context.user_data.get("message_user_target_name", "selected user")
-        await update.effective_message.reply_text(
-            f"✉️ MESSAGE PREVIEW\nTo: {target_name}\n\n{text}\n\nSend this message?",
-            reply_markup=ReplyKeyboardMarkup([["✅ Send Message", "❌ Cancel"]], resize_keyboard=True))
-        return
-
-    if state == "message_user_confirm":
-        if text != "✅ Send Message":
-            clear_flow(context)
-            await update.effective_message.reply_text("Message cancelled. Admin panel.", reply_markup=admin_kb())
-            return
         target_id = context.user_data.get("message_user_target_id")
-        message = context.user_data.get("pending_admin_message")
+        target_name = context.user_data.get("message_user_target_name", "user")
         clear_flow(context)
         try:
-            await context.bot.send_message(chat_id=target_id, text=message)
-            await update.effective_message.reply_text("✅ Message sent.", reply_markup=admin_kb())
+            sent = await context.bot.send_message(
+                chat_id=target_id,
+                text=f"📩 NEW ADMIN MESSAGE\n\n{text}",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply", callback_data=f"adminreply:{uid}")]]))
+            await update.effective_message.reply_text("✅ Message sent successfully.", reply_markup=admin_kb())
         except Exception as exc:
             await update.effective_message.reply_text(f"Message could not be delivered: {str(exc)[:160]}", reply_markup=admin_kb())
         return
 
+    if state == "admin_reply" and is_owner(uid):
+        target_id = context.user_data.get("support_target_id")
+        clear_flow(context)
+        try:
+            await context.bot.send_message(chat_id=target_id, text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}")
+            await update.effective_message.reply_text("✅ Reply sent successfully.", reply_markup=admin_kb())
+        except Exception as exc:
+            await update.effective_message.reply_text(f"Reply could not be delivered: {str(exc)[:140]}", reply_markup=admin_kb())
+        return
+
     if state == "broadcast_message":
+        audience = context.user_data.get("broadcast_audience", "all")
         clear_flow(context)
         with flask_app.app_context():
-            recipients = [u.telegram_id for u in User.query.filter_by(banned=False).all()]
-        sent = failed = 0
+            query = User.query.filter_by(banned=False)
+            if audience == "owners":
+                query = query.join(CreatedBot, CreatedBot.owner_id == User.id).filter(CreatedBot.deleted.is_(False)).distinct()
+            recipients = [u.telegram_id for u in query.all()]
+        sent_count = failed = 0
         for recipient in recipients:
             try:
                 await context.bot.send_message(recipient, text)
-                sent += 1
+                sent_count += 1
             except Exception:
                 failed += 1
             await asyncio.sleep(0.04)
-        await update.effective_message.reply_text(f"Broadcast finished.\nSent: {sent}\nFailed: {failed}", reply_markup=admin_kb())
+        await update.effective_message.reply_text(f"📢 BROADCAST COMPLETE\n\nSent: {sent_count}\nFailed: {failed}", reply_markup=admin_kb())
         return
-
-    if state == "control_bot":
-        clear_flow(context)
-        with flask_app.app_context():
-            item = CreatedBot.query.filter(
-                db.func.lower(CreatedBot.username) == text.lstrip("@").lower(),
-                CreatedBot.deleted.is_(False)
-            ).first()
-            if not item:
-                await update.effective_message.reply_text("Bot Not Found.", reply_markup=admin_kb())
-                return
-            item.active = not item.active
-            db.session.commit()
-            status = "started" if item.active else "stopped"
-        await update.effective_message.reply_text(f"@{item.username} saved status set to {status}.", reply_markup=admin_kb())
-
-def parse_duration(value):
-    match = re.fullmatch(r"\s*(\d+)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?)\s*", value.lower())
-    if not match:
-        return None
-    amount, unit = int(match.group(1)), match.group(2)
-    if amount < 1 or amount > 36500:
-        return None
-    if unit in ("m", "min", "mins", "minute", "minutes"):
-        return timedelta(minutes=amount)
-    if unit in ("h", "hr", "hrs", "hour", "hours"):
-        return timedelta(hours=amount)
-    if unit in ("d", "day", "days"):
-        return timedelta(days=amount)
-    if unit in ("w", "week", "weeks"):
-        return timedelta(weeks=amount)
-    if unit in ("month", "months"):
-        return timedelta(days=30 * amount)
-    return None
 
 def main():
     if not TOKEN:
@@ -480,10 +562,15 @@ def main():
     application = Application.builder().token(TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("admin", admin_command))
-    application.add_handler(CallbackQueryHandler(callback_handler))
+    application.add_handler(CommandHandler("cancel", lambda update, context: cancel_command(update, context)))
+    application.add_handler(CallbackQueryHandler(handle_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     log.info("Starting BOT WORLD Creator Bot polling.")
     application.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
+
+async def cancel_command(update, context):
+    clear_flow(context)
+    await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(update.effective_user.id) else main_kb())
 
 if __name__ == "__main__":
     main()
