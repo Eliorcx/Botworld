@@ -165,6 +165,8 @@ class BotUser(db.Model):
     admin_notice_sent = db.Column(db.Boolean, nullable=False, default=False)
     bonus_next_at = db.Column(db.DateTime(timezone=True))
     saved_withdrawal_account = db.Column(db.String(300))
+    menu_message_id = db.Column(db.BigInteger)
+    menu_chat_id = db.Column(db.BigInteger)
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -191,6 +193,8 @@ class BotWithdrawal(db.Model):
     net_amount = db.Column(db.Numeric(18, 2), nullable=False)
     account = db.Column(db.String(300), nullable=False)
     status = db.Column(db.String(20), nullable=False, default="pending")
+    admin_message_id = db.Column(db.BigInteger)
+    admin_chat_id = db.Column(db.BigInteger)
     created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
