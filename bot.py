@@ -1370,11 +1370,17 @@ def child_money(value):
         return f"{CHILD_CURRENCY_SYMBOL.get()}0.00"
 
 
+CHILD_CURRENCY_NAME = ContextVar("child_currency_name", default="Nigerian Naira")
+CHILD_CURRENCY_CODE = ContextVar("child_currency_code", default="NGN")
+
 def child_set_currency_context(record_id):
     with flask_app.app_context():
         settings = child_settings(record_id)
     code = str(settings.get("currency_code", "NGN")).upper()
-    CHILD_CURRENCY_SYMBOL.set(CHILD_CURRENCIES.get(code, CHILD_CURRENCIES["NGN"])[1])
+    known_name, known_symbol = CHILD_CURRENCIES.get(code, CHILD_CURRENCIES["NGN"])
+    CHILD_CURRENCY_SYMBOL.set(str(settings.get("currency_symbol") or known_symbol))
+    CHILD_CURRENCY_NAME.set(str(settings.get("currency_name") or known_name))
+    CHILD_CURRENCY_CODE.set(code)
 
 
 EARNING_SETTING_KEYS = ("referral_reward", "minimum_withdrawal", "maximum_withdrawal", "bonus_amount", "welcome_bonus", "withdrawal_fee", "withdrawal_percentage")
@@ -1385,7 +1391,7 @@ def earning_settings_text(values):
     welcome = values.get("welcome_bonus")
     currency_symbol = CHILD_CURRENCY_SYMBOL.get()
     return ("💰 EARNING SETTINGS\n\n"
-        f"Currency: {currency_symbol}\n"
+        f"Currency: {CHILD_CURRENCY_NAME.get()} ({CHILD_CURRENCY_CODE.get()} · {currency_symbol})\n"
         f"Referral Reward: {child_money(values.get('referral_reward', 0))}\n"
         f"Minimum Withdrawal: {child_money(values.get('minimum_withdrawal', 0))}\n"
         f"Maximum Withdrawal: {child_money(values.get('maximum_withdrawal', 0))}\n"
@@ -1398,7 +1404,7 @@ def earning_settings_text(values):
 
 def earning_settings_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💱 Set Currency", callback_data="user:earning:currency:0")],
+        [InlineKeyboardButton("💱 Set Currency", callback_data="user:earning:currency:set")],
         [InlineKeyboardButton("Set Referral Reward", callback_data="user:earning:set:referral_reward")],
         [InlineKeyboardButton("Set Minimum Withdrawal", callback_data="user:earning:set:minimum_withdrawal"), InlineKeyboardButton("Set Maximum Withdrawal", callback_data="user:earning:set:maximum_withdrawal")],
         [InlineKeyboardButton("Create Gift Code", callback_data="user:earning:gift:create"), InlineKeyboardButton("Gift Codes", callback_data="user:earning:gift:list:0")],
@@ -3071,46 +3077,14 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop("child_state", None)
             await show_child_earning_settings(q.message, record_id)
             return
-        if len(parts) == 4 and parts[2] == "currency" and parts[3].isdigit():
-            page = int(parts[3])
-            page_size = 20
-            start = page * page_size
-            codes = CHILD_CURRENCY_CODES[start:start + page_size]
-            with flask_app.app_context():
-                current = child_settings(record_id).get("currency_code", "NGN")
-            rows = []
-            for index in range(0, len(codes), 2):
-                pair = []
-                for code in codes[index:index + 2]:
-                    name, symbol = CHILD_CURRENCIES[code]
-                    prefix = "✓ " if code == current else ""
-                    pair.append(InlineKeyboardButton(f"{prefix}{code} {symbol}", callback_data=f"user:earning:currency:choose:{code}"))
-                rows.append(pair)
-            nav = []
-            if page > 0:
-                nav.append(InlineKeyboardButton("⬅️ Previous", callback_data=f"user:earning:currency:{page-1}"))
-            if start + page_size < len(CHILD_CURRENCY_CODES):
-                nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"user:earning:currency:{page+1}"))
-            if nav:
-                rows.append(nav)
-            rows.append([InlineKeyboardButton("⬅️ Earning Settings", callback_data="user:earning:open")])
-            await q.message.reply_text("💱 SELECT CURRENCY\n\nChoose the currency used for all balances, rewards, bonuses, fees and withdrawal amounts.", reply_markup=InlineKeyboardMarkup(rows))
-            return
-        if len(parts) == 5 and parts[2:4] == ["currency", "choose"] and parts[4] in CHILD_CURRENCIES:
-            code = parts[4]
-            with flask_app.app_context():
-                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
-                if not config:
-                    config = BotConfiguration(bot_id=record_id, settings={})
-                    db.session.add(config)
-                values = dict(config.settings or {})
-                values["currency_code"] = code
-                config.settings = values
-                db.session.commit()
-            child_set_currency_context(record_id)
-            name, symbol = CHILD_CURRENCIES[code]
-            await q.message.reply_text(f"✅ Currency set to {name} ({symbol}). It will now be used throughout this bot.")
-            await show_child_earning_settings(q.message, record_id)
+        if len(parts) == 4 and parts[2:] == ["currency", "set"]:
+            context.user_data["child_state"] = "earning_currency"
+            await q.message.reply_text(
+                "💱 SET CURRENCY\n\n"
+                "Type the currency name, ISO code and symbol separated by |.\n"
+                "Example: Nigerian Naira | NGN | ₦\n\n"
+                "This currency will be used across this bot's balances, rewards, bonuses, gift codes, tasks, withdrawals, fees, account details and statistics."
+            )
             return
         if len(parts) == 4 and parts[2] == "set" and parts[3] in EARNING_SETTING_KEYS:
             key = parts[3]
@@ -4574,6 +4548,48 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"✅ {child_money(amount)} {action_label} the user's balance.\nUser ID: {target_telegram_id}\nNew balance: {child_money(new_balance)}"
         )
         await show_child_balance_settings(update.effective_message)
+        return
+
+    if state == "earning_currency":
+        if not child_admin_allowed(context, uid, child_admin_permission_for_state(state)):
+            context.user_data.pop("child_state", None)
+            return
+        currency_parts = [part.strip() for part in text.split("|")]
+        if len(currency_parts) != 3:
+            await update.effective_message.reply_text(
+                "Please use this format: Currency Name | ISO Code | Symbol\n"
+                "Example: Nigerian Naira | NGN | ₦"
+            )
+            return
+        currency_name, currency_code, currency_symbol = currency_parts
+        if (not 2 <= len(currency_name) <= 60
+                or not re.fullmatch(r"[A-Za-z]{3}", currency_code)
+                or not 1 <= len(currency_symbol) <= 8
+                or any(ch.isdigit() for ch in currency_symbol)):
+            await update.effective_message.reply_text(
+                "Invalid currency details. Enter a currency name, a 3-letter ISO code and its symbol.\n"
+                "Example: Nigerian Naira | NGN | ₦"
+            )
+            return
+        currency_code = currency_code.upper()
+        with flask_app.app_context():
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            values = dict(config.settings or {})
+            values["currency_name"] = currency_name
+            values["currency_code"] = currency_code
+            values["currency_symbol"] = currency_symbol
+            config.settings = values
+            db.session.commit()
+        context.user_data.pop("child_state", None)
+        child_set_currency_context(record_id)
+        await update.effective_message.reply_text(
+            f"✅ Currency set to {currency_name} ({currency_code} · {currency_symbol}).\n"
+            "The selected currency is now used by this bot wherever monetary values are displayed."
+        )
+        await show_child_earning_settings(update.effective_message, record_id)
         return
 
     if state and state.startswith("earning_set:"):
