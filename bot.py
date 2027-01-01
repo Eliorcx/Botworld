@@ -1815,7 +1815,18 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
     with flask_app.app_context():
         settings = child_settings(record_id) if record_id is not None else {}
+        previous = (BotUser.query.filter_by(bot_id=record_id, telegram_id=telegram_user.id).first()
+                    if record_id is not None and telegram_user is not None else None)
+        old_menu_id = previous.menu_message_id if previous else None
+        old_menu_chat_id = previous.menu_chat_id if previous else None
     style = settings.get("menu_style", "keypad")
+    if style == "inline":
+        await context.bot.send_message(chat_id=message.chat_id, text="Updating menu…", reply_markup=ReplyKeyboardRemove())
+    if old_menu_id and old_menu_chat_id:
+        try:
+            await context.bot.delete_message(chat_id=int(old_menu_chat_id), message_id=int(old_menu_id))
+        except Exception as exc:
+            log.info("Previous user menu could not be deleted: %s", str(exc)[:160])
     if style == "inline" and context is not None and telegram_user is not None and record_id is not None:
         account = child_account_summary(record_id, telegram_user.id, telegram_user)
         sent_menu = await message.reply_text(
@@ -1832,6 +1843,13 @@ async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", 
         context.user_data["child_main_menu_message_id"] = sent_menu.message_id
         context.user_data["child_main_menu_chat_id"] = sent_menu.chat_id
         context.user_data["child_main_menu_style"] = style
+    if record_id is not None and telegram_user is not None:
+        with flask_app.app_context():
+            user = BotUser.query.filter_by(bot_id=record_id, telegram_id=telegram_user.id).first()
+            if user:
+                user.menu_message_id = sent_menu.message_id
+                user.menu_chat_id = sent_menu.chat_id
+                db.session.commit()
 
 
 async def verify_created_bot_member(user_details):
@@ -3043,8 +3061,10 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings["menu_style"] = style
             config.settings = settings
             db.session.commit()
-        old_menu_id = context.user_data.get("child_main_menu_message_id")
-        old_menu_chat_id = context.user_data.get("child_main_menu_chat_id") or q.message.chat_id
+        with flask_app.app_context():
+            menu_owner = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            old_menu_id = menu_owner.menu_message_id if menu_owner else context.user_data.get("child_main_menu_message_id")
+            old_menu_chat_id = menu_owner.menu_chat_id if menu_owner else context.user_data.get("child_main_menu_chat_id") or q.message.chat_id
         name = context.application.bot_data.get("botworld_name", "this bot")
         removal_notice = None
 
@@ -3084,6 +3104,12 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["child_main_menu_message_id"] = menu_message.message_id
         context.user_data["child_main_menu_chat_id"] = menu_message.chat_id
         context.user_data["child_main_menu_style"] = style
+        with flask_app.app_context():
+            menu_owner = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+            if menu_owner:
+                menu_owner.menu_message_id = menu_message.message_id
+                menu_owner.menu_chat_id = menu_message.chat_id
+                db.session.commit()
         context.user_data.pop("child_state", None)
 
         # The Font chooser is no longer needed after the new menu is shown.
@@ -4125,9 +4151,15 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 owner_text=(f"💸 WITHDRAWAL APPROVAL REQUEST\n\nUser: {q.from_user.full_name}\nUser ID: {uid}\n"
                     f"Amount: {child_money(preview['amount'])}\nFee: {child_money(preview['fee'])}\n"
                     f"Net Amount: {child_money(preview['net'])}\nWallet: {preview['account']}\nRequest ID: {request_id}")
-                await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=InlineKeyboardMarkup([[
+                admin_notice = await context.bot.send_message(child_admin_id(context),owner_text,reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton("✅ Approve",callback_data=f"user:withdrawreview:{request_id}:approve"),
                     InlineKeyboardButton("❌ Decline",callback_data=f"user:withdrawreview:{request_id}:decline")]]))
+                with flask_app.app_context():
+                    saved_request = db.session.get(BotWithdrawal, request_id)
+                    if saved_request:
+                        saved_request.admin_message_id = admin_notice.message_id
+                        saved_request.admin_chat_id = admin_notice.chat_id
+                        db.session.commit()
                 if not payment_destination:
                     await send_withdrawal_status(context.bot,child_admin_id(context),"pending",created_withdrawal,created_user,context)
             elif payment_destination:
@@ -4628,6 +4660,15 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target_telegram_id = target.telegram_id
             db.session.commit()
         action_label = "added to" if state == "balance_add_amount" else "deducted from"
+        try:
+            await context.bot.send_message(
+                chat_id=int(target_telegram_id),
+                text=(f"💰 BALANCE {'CREDITED' if state == 'balance_add_amount' else 'DEBITED'}\n\n"
+                      f"{child_money(amount)} has been {action_label} your balance.\n"
+                      f"New balance: {child_money(new_balance)}")
+            )
+        except Exception as exc:
+            log.info("Could not notify user %s about balance adjustment: %s", target_telegram_id, str(exc)[:160])
         context.user_data.pop("child_state", None)
         context.user_data.pop("balance_target_user_id", None)
         await update.effective_message.reply_text(
