@@ -4956,7 +4956,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             if kind == "auto":
                 try:
-                    channel = await resolve_child_admin_channel(context.bot, text, require_admin=(state != "channel_add_normal_link"))
+                    channel = await resolve_child_admin_channel(context.bot, text)
                 except Exception as exc:
                     await update.effective_message.reply_text(f"❌ {str(exc)[:250]}")
                     return
@@ -5043,7 +5043,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("child_state", None)
             return
         try:
-            channel = await resolve_child_admin_channel(context.bot, text)
+            channel = await resolve_child_admin_channel(context.bot, text, require_admin=(state != "channel_add_normal_link"))
         except PermissionError as exc:
             await update.effective_message.reply_text(f"⚠️ {exc}")
             return
