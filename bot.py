@@ -3093,7 +3093,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         jobs[uid] = asyncio.create_task(child_bonus_countdown(context.bot, q.message.chat_id, sent.message_id, expiry))
         return
 
-    if data in ("user:withdraw:new", "user:withdraw:saved"):
     if data == "user:withdraw:new":
         context.user_data["child_state"] = "withdraw_account"
         context.user_data.pop("withdraw_account", None)
