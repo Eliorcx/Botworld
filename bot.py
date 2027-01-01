@@ -4029,7 +4029,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         context.user_data["withdraw_account"] = account
         context.user_data["child_state"] = "withdraw_amount"
-        await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
+        await q.message.reply_text(f"💸 Enter the amount you would like to withdraw in {CHILD_CURRENCY_NAME.get()} (numbers only).")
         return
     if data in ("user:withdraw:yes", "user:withdraw:no"):
         account = context.user_data.pop("withdraw_account_pending", None)
@@ -4783,11 +4783,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pending["link"] = text
             context.user_data["pending_task"] = pending
             context.user_data["child_state"] = f"task_add_{kind}_reward"
-            await update.effective_message.reply_text("Enter the task reward amount. Enter 0 for no reward.")
+            await update.effective_message.reply_text(f"Enter the task reward amount in {CHILD_CURRENCY_NAME.get()} (numbers only). Enter 0 for no reward.")
             return
         if state.endswith("_reward"):
             try:
-                reward = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
+                if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", text.strip()):
+                    raise ValueError()
+                reward = round(float(text.strip()), 2)
                 if reward < 0 or reward >= 1000000000000:
                     raise ValueError()
             except ValueError:
@@ -5006,11 +5008,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if state == "withdraw_amount":
         try:
-            amount = round(float(text.replace(",", "").replace(CHILD_CURRENCY_SYMBOL.get(), "").strip()), 2)
+            if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", text.strip()):
+                raise ValueError()
+            amount = round(float(text.strip()), 2)
             if amount <= 0:
                 raise ValueError()
         except ValueError:
-            await update.effective_message.reply_text("Enter a valid withdrawal amount greater than zero.")
+            await update.effective_message.reply_text(f"Enter a valid withdrawal amount in {CHILD_CURRENCY_NAME.get()} greater than zero (numbers only).")
             return
         with flask_app.app_context():
             settings = child_settings(record_id)
