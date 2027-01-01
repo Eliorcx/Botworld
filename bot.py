@@ -1750,6 +1750,15 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings = child_settings(record_id)
             fixed_fee = settings.get("withdrawal_fee")
             percentage = settings.get("withdrawal_percentage")
+            # Older or manually edited settings may contain both values.
+            # Preserve the existing fixed fee and clear the percentage.
+            if fixed_fee not in (None, "", 0, "0", 0.0) and percentage not in (None, "", 0, "0", 0.0):
+                config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+                settings.pop("withdrawal_percentage", None)
+                if config:
+                    config.settings = settings
+                    db.session.commit()
+                percentage = None
         fee_on = fixed_fee not in (None, "", 0, "0", 0.0)
         percentage_on = percentage not in (None, "", 0, "0", 0.0)
         await q.message.reply_text(
