@@ -90,7 +90,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with flask_app.app_context():
         user, created = get_user(update.effective_user)
         banned = user.banned
-    if banned:\n        await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+    if banned:
+        await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
         return
     if created:
         await update.effective_message.reply_text("Welcome to BOT WORLD! Your account has been registered.\n\nPlease send /start again to continue.", reply_markup=ReplyKeyboardRemove())
@@ -564,17 +565,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target.premium_activated_by = int(OWNER_ID)
             db.session.commit()
         clear_flow(context)
-        sent = await update.effective_message.reply_text(
-            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}",
-            reply_markup=admin_kb())
-        try:
-            with flask_app.app_context():
-                activated_user = User.query.filter_by(premium_until=expiry).first()
-                if activated_user:
-                    await context.bot.send_message(activated_user.telegram_id,
-                        f"💎 YOUR PREMIUM HAS BEEN ACTIVATED\n\nDuration: {text}\nExpiry time: {context_duration(expiry)}")
-        except Exception:
-            log.exception("Could not notify Premium user")
+        sent = await context.bot.send_message(
+            chat_id=update.effective_chat.id,
+            text=f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nPremium has been activated for the selected user.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}")
         context.application.create_task(countdown_message(context.bot, sent.chat_id, sent.message_id, expiry, text))
         return
 
