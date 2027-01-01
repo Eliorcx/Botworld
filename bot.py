@@ -163,17 +163,7 @@ async def countdown_message(bot, chat_id, message_id, expiry, duration_label):
             if remaining <= 0:
                 await bot.edit_message_text("⏰ PREMIUM EXPIRED\n\nThis Premium membership has expired.", chat_id=chat_id, message_id=message_id)
                 return
-            days, rem = divmod(remaining, 86400)
-            hours, rem = divmod(rem, 3600)
-            minutes, seconds = divmod(rem, 60)
-            if days:
-                label = f"{days} days, {hours} hours, {minutes} minutes and {seconds} seconds"
-            elif hours:
-                label = f"{hours} hours, {minutes} minutes and {seconds} seconds"
-            elif minutes:
-                label = f"{minutes} minutes and {seconds} seconds"
-            else:
-                label = f"{seconds} seconds"
+            label = remaining_label(expiry)
             try:
                 await bot.edit_message_text(
                     f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {duration_label}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {label}",
@@ -189,6 +179,19 @@ def context_duration(expiry):
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
     return expiry.astimezone(timezone(timedelta(hours=1))).strftime("%d %B %Y, %I:%M:%S %p WAT")
+
+def remaining_label(expiry):
+    remaining = max(0, int((expiry - utcnow()).total_seconds()))
+    days, rem = divmod(remaining, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    if days:
+        return f"{days} days, {hours} hours, {minutes} minutes and {seconds} seconds"
+    if hours:
+        return f"{hours} hours, {minutes} minutes and {seconds} seconds"
+    if minutes:
+        return f"{minutes} minutes and {seconds} seconds"
+    return f"{seconds} seconds"
 
 async def begin_action(update, context, action):
     clear_flow(context)
@@ -265,7 +268,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             open_appeal = Appeal.query.filter_by(user_id=user.id, status="open").first()
             if open_appeal:
-                await q.answer("You already have an ongoing appeal.", show_alert=True)
+                await q.message.reply_text("You already have an ongoing appeal.")
                 return
             context.user_data["state"] = "appeal_message"
         await q.message.reply_text("Please enter your appeal message.")
@@ -293,7 +296,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with flask_app.app_context():
             current_user = User.query.filter_by(telegram_id=uid).first()
             is_banned = bool(current_user and current_user.banned)
-        if is_banned and context.user_data.get("state") != "appeal_message":
+        if is_banned and (context.user_data.get("state") != "appeal_message" or text in sum(MAIN_MENU, [])):
             clear_flow(context)
             await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
             return
@@ -555,7 +558,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.session.commit()
         clear_flow(context)
         sent = await update.effective_message.reply_text(
-            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: updating…",
+            f"💎 PREMIUM ACTIVATED SUCCESSFULLY\n\nYour Premium has been activated.\nDuration: {text}\nExpiry time: {context_duration(expiry)}\n\n⏳ Expires in: {remaining_label(expiry)}",
             reply_markup=admin_kb())
         try:
             with flask_app.app_context():
@@ -603,19 +606,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text(f"Message could not be delivered: {str(exc)[:160]}", reply_markup=admin_kb())
         return
 
-    if state == "user_reply" and not is_owner(uid):
-        clear_flow(context)
-        if OWNER_ID:
-            try:
-                await context.bot.send_message(chat_id=int(OWNER_ID),
-                    text=f"↩️ REPLY TO ADMIN MESSAGE\n\nFrom Telegram ID: {uid}\n\n{text}")
-                await update.effective_message.reply_text("✅ Your reply has been sent to the BOT WORLD admin.", reply_markup=main_kb())
-            except Exception:
-                await update.effective_message.reply_text("Your reply could not be delivered. Please try again later.", reply_markup=main_kb())
-        else:
-            await update.effective_message.reply_text("Support is temporarily unavailable.", reply_markup=main_kb())
-        return
-
     if state == "admin_reply" and is_owner(uid):
         target_id = context.user_data.get("support_target_id")
         clear_flow(context)
@@ -658,6 +648,13 @@ def main():
     application.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
 
 async def cancel_command(update, context):
+    if update.effective_user and not is_owner(update.effective_user.id):
+        with flask_app.app_context():
+            user = User.query.filter_by(telegram_id=update.effective_user.id).first()
+            if user and user.banned:
+                clear_flow(context)
+                await update.effective_message.reply_text(banned_notice(), reply_markup=appeal_markup())
+                return
     clear_flow(context)
     await update.effective_message.reply_text("Session closed.", reply_markup=admin_kb() if is_owner(update.effective_user.id) else main_kb())
 
