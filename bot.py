@@ -299,6 +299,54 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             clear_flow(context)
             await send_banned_notice(q.message, ban_reason)
             return
+    if data.startswith("bot:"):
+        parts = data.split(":")
+        if len(parts) == 3 and parts[1] == "noop":
+            return
+        if len(parts) == 3 and parts[1] in ("delete", "confirm", "cancel") and parts[2].isdigit():
+            bot_record_id = int(parts[2])
+            with flask_app.app_context():
+                owner = User.query.filter_by(telegram_id=uid).first()
+                bot_record = db.session.get(CreatedBot, bot_record_id)
+                authorized = bool(owner and bot_record and bot_record.owner_id == owner.id and not bot_record.deleted)
+                bot_label = f"{bot_record.name} (@{bot_record.username})" if authorized else None
+            if not authorized:
+                await q.message.reply_text("This bot was not found in your account.")
+                return
+            if parts[1] == "delete":
+                await q.message.reply_text(
+                    f"🗑 Delete {bot_label}?\n\nThis removes it from your bot list and stops its connection.",
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("Confirm Delete", callback_data=f"bot:confirm:{bot_record_id}"),
+                        InlineKeyboardButton("Cancel", callback_data=f"bot:cancel:{bot_record_id}")
+                    ]])
+                )
+                return
+            if parts[1] == "cancel":
+                await q.edit_message_text("Deletion cancelled.")
+                return
+            # Mark deleted first so a restart cannot relaunch it, then stop its poller.
+            with flask_app.app_context():
+                bot_record = db.session.get(CreatedBot, bot_record_id)
+                if not bot_record or bot_record.owner_id != owner.id or bot_record.deleted:
+                    await q.edit_message_text("This bot is no longer in your list.")
+                    return
+                bot_record.deleted = True
+                bot_record.active = False
+                db.session.commit()
+            async with MANAGED_BOTS_LOCK:
+                child = MANAGED_BOTS.pop(bot_record_id, None)
+            if child:
+                try:
+                    if child.updater and child.updater.running:
+                        await child.updater.stop()
+                    if child.running:
+                        await child.stop()
+                    await child.shutdown()
+                except Exception:
+                    log.exception("Could not fully stop deleted created bot %s", bot_record_id)
+            await q.edit_message_text(f"✅ {bot_label} was deleted from your bot list.")
+            return
     if data.startswith("inbox:") and is_owner(uid):
         parts = data.split(":")
         if len(parts) == 3 and parts[1] == "category" and parts[2] in ("appeals", "support", "responses"):
@@ -660,8 +708,24 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 with flask_app.app_context():
                     user = User.query.filter_by(telegram_id=uid).first()
                     bots = CreatedBot.query.filter_by(owner_id=user.id, deleted=False).order_by(CreatedBot.created_at.desc()).all() if user else []
-                    listing = "\n\n".join(f"🤖 {i}. {b.name}\n@{b.username}\nStatus: {'🟢 Active' if b.active else '🔴 Stopped'}" for i, b in enumerate(bots, 1))
-                await update.effective_message.reply_text(listing or "You have no connected bots.", reply_markup=main_kb())
+                    bot_rows = [
+                        [
+                            InlineKeyboardButton(
+                                f"🤖 {str(bot.name)[:30]} (@{str(bot.username)[:20]})",
+                                callback_data=f"bot:noop:{bot.id}"
+                            ),
+                            InlineKeyboardButton("🗑 Delete", callback_data=f"bot:delete:{bot.id}")
+                        ]
+                        for bot in bots
+                    ]
+                    bot_count = len(bots)
+                if not bot_rows:
+                    await update.effective_message.reply_text("You have no connected bots.", reply_markup=main_kb())
+                else:
+                    await update.effective_message.reply_text(
+                        f"🤖 YOUR BOTS ({bot_count})\n\nSelect a bot's Delete button to remove it.",
+                        reply_markup=InlineKeyboardMarkup(bot_rows)
+                    )
             elif text == "⭐ Premium":
                 await update.effective_message.reply_text(
                     "⭐ BOT WORLD PREMIUM\n\n"
