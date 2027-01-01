@@ -1146,31 +1146,126 @@ async def child_menu(message, name, first_visit=False):
     await message.reply_text(f"👋 Welcome to {name}!\n\n{suffix}", reply_markup=child_user_keyboard())
 
 
+async def verify_created_bot_member(user_details):
+    """
+    Central membership relay: created bots submit the user's Telegram details
+    here; BOT WORLD's own token performs the membership check because BOT WORLD
+    is the administrator of @Elior_updates. Child-bot tokens are never used for
+    channel membership checks.
+    """
+    telegram_id = int(user_details.get("id") or 0)
+    if telegram_id <= 0 or not TOKEN:
+        log.error("Central membership verification unavailable: missing user ID or BOT_TOKEN")
+        return False
+    try:
+        result = await asyncio.to_thread(
+            telegram_request,
+            "getChatMember",
+            TOKEN,
+            {"chat_id": "@Elior_updates", "user_id": telegram_id}
+        )
+        status = str((result or {}).get("status", "")).lower()
+        return status in ("member", "administrator", "creator") or (
+            status == "restricted" and bool((result or {}).get("is_member"))
+        )
+    except Exception as exc:
+        log.warning(
+            "BOT WORLD membership relay failed for created bot=%s user=%s: %s",
+            user_details.get("created_bot_id"), telegram_id, str(exc)[:180]
+        )
+        return False
+
+
+async def child_join_prompt(target, name):
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Join @Elior_updates", url="https://t.me/Elior_updates")],
+        [InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")],
+    ])
+    await target.reply_text(
+        f"👋 Welcome to {name}!\n\n"
+        "Please join our required channel first. After joining, tap I've Joined.\n\n"
+        "BOT WORLD will verify your membership and send the result back to this bot.",
+        reply_markup=keyboard
+    )
+
+
+async def open_created_bot_menu(message, context, telegram_user, referrer_id=None):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = child_admin_id(context)
+    name = context.application.bot_data.get("botworld_name", "this bot")
+    with flask_app.app_context():
+        user, created = child_user(record_id, telegram_user, referrer_id)
+        is_creator = telegram_user.id == owner_id
+        first_admin_notice = is_creator and not user.admin_notice_sent
+        if first_admin_notice:
+            user.admin_notice_sent = True
+            db.session.commit()
+    if first_admin_notice:
+        await message.reply_text(
+            f"👑 You have been set as the admin of {name}.\n\n"
+            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
+            "This one-time notice will not appear again."
+        )
+    await child_menu(message, name, first_visit=created)
+
+
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
-    owner_id = child_admin_id(context)
     name = context.application.bot_data.get("botworld_name", "this bot")
     referrer_id = None
     if context.args:
         match = re.fullmatch(r"ref_(\d{3,20})", context.args[0].strip())
         if match:
             referrer_id = int(match.group(1))
-    with flask_app.app_context():
-        user, created = child_user(record_id, update.effective_user, referrer_id)
-        is_creator = update.effective_user.id == owner_id
-        first_admin_notice = is_creator and not user.admin_notice_sent
-        if first_admin_notice:
-            user.admin_notice_sent = True
-            db.session.commit()
-    if first_admin_notice:
-        await update.effective_message.reply_text(
-            f"👑 You have been set as the admin of {name}.\n\n"
-            "You can use this bot like a normal user. Send /admin whenever you want to open the admin panel.\n"
-            "This one-time notice will not appear again."
-        )
-    await child_menu(update.effective_message, name, first_visit=created)
+    telegram_user = update.effective_user
+    relay_details = {
+        "id": telegram_user.id,
+        "username": telegram_user.username,
+        "first_name": telegram_user.first_name,
+        "created_bot_id": record_id,
+        "created_bot_username": context.application.bot.username,
+    }
+    if not await verify_created_bot_member(relay_details):
+        await child_join_prompt(update.effective_message, name)
+        return
+    await open_created_bot_menu(update.effective_message, context, telegram_user, referrer_id)
+
+
+async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    telegram_user = query.from_user
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    relay_details = {
+        "id": telegram_user.id,
+        "username": telegram_user.username,
+        "first_name": telegram_user.first_name,
+        "created_bot_id": record_id,
+        "created_bot_username": context.application.bot.username,
+    }
+    if not await verify_created_bot_member(relay_details):
+        try:
+            await query.edit_message_text(
+                "❌ BOT WORLD could not verify your membership in @Elior_updates.\n\n"
+                "Join the channel, then tap I've Joined again.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("📢 Join @Elior_updates", url="https://t.me/Elior_updates")],
+                    [InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")],
+                ])
+            )
+        except Exception:
+            await child_join_prompt(query.message, context.application.bot_data.get("botworld_name", "this bot"))
+        return
+    try:
+        await query.edit_message_text("✅ BOT WORLD verified your channel membership.")
+    except Exception:
+        pass
+    await open_created_bot_menu(
+        query.message, context, telegram_user,
+        context.user_data.pop("pending_referrer_id", None)
+    )
 
 
 async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1569,6 +1664,7 @@ async def start_managed_bot(record_id: int):
         child.bot_data["botworld_owner_id"] = owner_telegram_id
         child.add_handler(CommandHandler("start", managed_bot_start_command))
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
+        child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
         child.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, child_user_text))
 
