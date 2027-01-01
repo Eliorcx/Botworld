@@ -1405,7 +1405,10 @@ def resolve_child_currency_name(currency_name):
 def child_set_currency_context(record_id):
     with flask_app.app_context():
         settings = child_settings(record_id)
-    saved_name = str(settings.get("currency_name") or "Nigerian Naira")
+    saved_name = settings.get("currency_name")
+    if not saved_name:
+        legacy_code = str(settings.get("currency_code", "NGN")).upper()
+        saved_name = CHILD_CURRENCIES.get(legacy_code, ("Nigerian Naira", "₦"))[0]
     resolved_name, resolved_code, resolved_symbol = resolve_child_currency_name(saved_name)
     CHILD_CURRENCY_SYMBOL.set(resolved_symbol)
     CHILD_CURRENCY_NAME.set(resolved_name)
