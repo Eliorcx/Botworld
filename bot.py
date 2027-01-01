@@ -832,7 +832,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                   owner_id=user.id, active=True)
                 db.session.add(item)
                 db.session.flush()
-                db.session.add(BotConfiguration(bot_id=item.id, settings={}))
+                db.session.add(BotConfiguration(bot_id=item.id, settings={
+                    "_bw_lifecycle": {
+                        "created_with_premium": bool(user.is_premium),
+                        "expired": False,
+                        "backup": None
+                    }
+                }))
                 db.session.commit()
                 # Capture values before the Flask app context closes; item is
                 # detached after teardown and must not be read below.
@@ -1809,6 +1815,121 @@ async def open_created_bot_menu(message, context, telegram_user, referrer_id=Non
     await child_menu(message, name, first_visit=created, welcome_bonus_notice=welcome_bonus_notice, record_id=record_id, telegram_user=telegram_user, context=context)
 
 
+
+
+PREMIUM_EXPIRED_NOTICE = (
+    "⚠️ YOUR BOT OWNER'S PREMIUM HAS EXPIRED.\\n\\n"
+    "This bot has been switched to normal Free-user settings. "
+    "The previous Premium configuration is safely saved. "
+    "The owner can reconfigure the bot with Free settings now, "
+    "or purchase Premium again and use Return Data to restore the previous configuration."
+)
+
+
+def premium_lifecycle_for_bot(record_id):
+    config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+    settings = dict(config.settings or {}) if config else {}
+    lifecycle = dict(settings.get("_bw_lifecycle") or {})
+    return lifecycle
+
+
+def apply_premium_expiry_resets():
+    """Snapshot Premium-created bot settings once when the owner's Premium expires."""
+    changed = []
+    with flask_app.app_context():
+        records = CreatedBot.query.filter_by(deleted=False).all()
+        for record in records:
+            owner = db.session.get(User, record.owner_id)
+            config = BotConfiguration.query.filter_by(bot_id=record.id).first()
+            if not owner or not config:
+                continue
+            settings = dict(config.settings or {})
+            lifecycle = dict(settings.get("_bw_lifecycle") or {})
+            if not lifecycle.get("created_with_premium") or lifecycle.get("expired"):
+                continue
+            if owner.is_premium:
+                continue
+            backup = {key: value for key, value in settings.items() if key != "_bw_lifecycle"}
+            config.settings = {
+                "_bw_lifecycle": {
+                    "created_with_premium": True,
+                    "expired": True,
+                    "expired_at": utcnow().isoformat(),
+                    "backup": backup
+                }
+            }
+            changed.append(record.id)
+        if changed:
+            db.session.commit()
+    return changed
+
+
+async def premium_expiry_monitor(application):
+    """Periodically reset eligible bots promptly after their owner's Premium expires."""
+    while True:
+        try:
+            await asyncio.sleep(30)
+            changed = apply_premium_expiry_resets()
+            for record_id in changed:
+                log.info("Premium expired; created bot configuration was safely snapshotted and reset: bot=%s", record_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Premium expiry monitor failed")
+
+
+async def show_premium_return_prompt(message, context):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = child_admin_id(context)
+    with flask_app.app_context():
+        owner = User.query.filter_by(telegram_id=owner_id).first()
+        lifecycle = premium_lifecycle_for_bot(record_id)
+        eligible = bool(lifecycle.get("created_with_premium") and lifecycle.get("expired"))
+        premium = bool(owner and owner.is_premium)
+    if not eligible:
+        await message.reply_text("Return Data is not available for this bot.")
+        return
+    if not premium:
+        await message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
+    await message.reply_text(
+        "♻️ PREMIUM DATA RECOVERY\\n\\n"
+        "Your previous Premium configuration is available. "
+        "Do you want to restore every saved setting from before Premium expired?",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Return Data", callback_data="user:premium_return:confirm"),
+            InlineKeyboardButton("❌ Cancel", callback_data="user:premium_return:cancel")
+        ]])
+    )
+
+
+async def restore_premium_bot_data(query, context):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    owner_id = query.from_user.id
+    with flask_app.app_context():
+        owner = User.query.filter_by(telegram_id=owner_id).first()
+        config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+        settings = dict(config.settings or {}) if config else {}
+        lifecycle = dict(settings.get("_bw_lifecycle") or {})
+        if owner_id != child_admin_id(context) or not owner or not owner.is_premium:
+            return False, "Only this bot's owner with an active Premium subscription can return its data."
+        if not lifecycle.get("created_with_premium") or not lifecycle.get("expired"):
+            return False, "This bot has no eligible Premium backup to restore."
+        backup = lifecycle.get("backup")
+        if not isinstance(backup, dict):
+            return False, "The saved Premium configuration could not be found."
+        restored = dict(backup)
+        restored["_bw_lifecycle"] = {
+            "created_with_premium": True,
+            "expired": False,
+            "backup": None,
+            "restored_at": utcnow().isoformat()
+        }
+        config.settings = restored
+        db.session.commit()
+    return True, "✅ All saved Premium settings have been restored. Your bot is active with its previous configuration."
+
+
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
@@ -1820,6 +1941,19 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
         if match:
             referrer_id = int(match.group(1))
     telegram_user = update.effective_user
+    with flask_app.app_context():
+        lifecycle = premium_lifecycle_for_bot(record_id)
+        owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
+        owner_can_restore = bool(owner and owner.is_premium and lifecycle.get("expired") and lifecycle.get("created_with_premium"))
+    if lifecycle.get("expired"):
+        if telegram_user.id == child_admin_id(context) and owner_can_restore:
+            await update.effective_message.reply_text(
+                PREMIUM_EXPIRED_NOTICE,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:confirm")]])
+            )
+        else:
+            await update.effective_message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
 
     # /start is only the channel-list entry point for every user,
     # including returning users and the bot owner. It never opens the menu.
@@ -1931,16 +2065,23 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
     if not active:
         await update.effective_message.reply_text("⚠️ This bot is currently inactive.")
         return
+    with flask_app.app_context():
+        lifecycle = premium_lifecycle_for_bot(record_id)
+        owner = User.query.filter_by(telegram_id=telegram_user.id).first()
+        can_restore = bool(owner and owner.is_premium and lifecycle.get("expired") and lifecycle.get("created_with_premium"))
+    admin_rows = [
+        [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+         InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+        [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
+        [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
+        [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
+    ]
+    if can_restore:
+        admin_rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:confirm")])
     await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
-             InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
-            [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
-            [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
-            [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")],
-        ])
+        reply_markup=InlineKeyboardMarkup(admin_rows)
     )
 
 
@@ -1982,6 +2123,35 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     uid = q.from_user.id
     data = q.data or ""
+
+    if data.startswith("user:premium_return:"):
+        if uid != child_admin_id(context):
+            await q.answer("Only this bot's owner can return its data.", show_alert=True)
+            return
+        if data == "user:premium_return:cancel":
+            await q.edit_message_text("Data recovery cancelled. Your Free-user settings remain active.")
+            return
+        if data == "user:premium_return:confirm":
+            ok, message = await restore_premium_bot_data(q, context)
+            await q.edit_message_text(message)
+            if ok:
+                await q.message.reply_text(
+                    "👑 Welcome back to the Admin Panel. Your previous Premium configuration is restored.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"),
+                         InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")],
+                        [InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings"), InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")],
+                        [InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")],
+                        [InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")]
+                    ])
+                )
+            return
+
+    with flask_app.app_context():
+        lifecycle_now = premium_lifecycle_for_bot(record_id)
+    if lifecycle_now.get("expired") and uid != child_admin_id(context):
+        await q.message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
 
     if data.startswith("user:") and await child_security_gate(update, context):
         return
@@ -3063,6 +3233,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     owner_id = child_admin_id(context)
     state = context.user_data.get("child_state")
 
+    with flask_app.app_context():
+        lifecycle_now = premium_lifecycle_for_bot(record_id)
+    if lifecycle_now.get("expired") and uid != owner_id:
+        await update.effective_message.reply_text(PREMIUM_EXPIRED_NOTICE)
+        return
+
     if await child_security_gate(update, context):
         return
 
@@ -3978,6 +4154,7 @@ async def start_managed_bot(record_id: int):
 
 async def start_all_created_bots(application: Application):
     """Restore every active connected bot after the BOT WORLD process starts."""
+    apply_premium_expiry_resets()
     with flask_app.app_context():
         record_ids = [
             row.id for row in CreatedBot.query.filter_by(active=True, deleted=False)
@@ -3992,6 +4169,13 @@ async def start_all_created_bots(application: Application):
 
 async def stop_all_created_bots(application: Application):
     """Stop child polling applications cleanly during a process shutdown."""
+    lifecycle_task = application.bot_data.pop("premium_expiry_monitor", None)
+    if lifecycle_task:
+        lifecycle_task.cancel()
+        try:
+            await lifecycle_task
+        except asyncio.CancelledError:
+            pass
     async with MANAGED_BOTS_LOCK:
         running = list(MANAGED_BOTS.items())
         MANAGED_BOTS.clear()
@@ -4018,6 +4202,9 @@ def main():
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN is required to run the BOT WORLD Creator Bot.")
     application = Application.builder().token(TOKEN).post_init(start_all_created_bots).post_shutdown(stop_all_created_bots).build()
+    async def start_lifecycle_monitor(app):
+        app.bot_data["premium_expiry_monitor"] = asyncio.create_task(premium_expiry_monitor(app))
+    application.post_init_callbacks.append(start_lifecycle_monitor)
     # Run ban enforcement before every command, text message, and callback.
     application.add_handler(TypeHandler(Update, enforce_ban_for_every_update), group=-1)
     application.add_handler(CommandHandler("start", start))
