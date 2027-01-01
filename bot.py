@@ -1743,7 +1743,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if data == "user:admin_settings":
         if uid != child_admin_id(context):
-            await q.answer("Only this bot's owner can manage settings.", show_alert=True)
+            await q.message.reply_text("Only this bot's owner can manage settings.")
             return
         context.user_data.pop("child_state", None)
         with flask_app.app_context():
@@ -1769,7 +1769,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if data.startswith("user:withdrawal:"):
         if uid != child_admin_id(context):
-            await q.answer("Only this bot's owner can manage withdrawal settings.", show_alert=True)
+            await q.message.reply_text("Only this bot's owner can manage withdrawal settings.")
             return
         action = data.split(":")[-1]
         if action in ("remove_fee", "remove_percentage"):
