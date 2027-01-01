@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from datetime import timedelta, timezone
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.ext import Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler, filters
-from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
+from app import app as flask_app, db, User, CreatedBot, BotConfiguration, SupportMessage, Appeal, InboxMessage, BotUser, BotAdmin, AdminActionLog, BotWithdrawal, ReferralSecurityRecord, GiftCode, GiftCodeRedemption, BotTaskCompletion, generate_special_id, encrypt_token, decrypt_token, telegram_request, utcnow
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("botworld.creator")
@@ -1452,6 +1452,146 @@ def child_user(record_id, tg_user, referrer_id=None):
 def child_admin_id(context):
     return int(context.application.bot_data.get("botworld_owner_id", 0) or 0)
 
+
+ADMIN_PERMISSION_LABELS = [
+    ("broadcast", "📢 Broadcast"),
+    ("earning_settings", "💰 Earning Settings"),
+    ("font_settings", "🔤 Font / Menu Style"),
+    ("task_settings", "📋 Task Settings"),
+    ("balance_settings", "💰 Balance Settings"),
+    ("withdrawal_settings", "💳 Withdrawal Settings"),
+    ("channel_force", "➕ Add / Remove Force Join Channels"),
+    ("channel_normal", "➕ Add / Remove Normal Channels"),
+    ("channel_payment", "➕ Add / Remove Payment Channel"),
+    ("channel_whatsapp", "➕ Add / Remove WhatsApp Channels"),
+    ("channel_security", "🔐 Channel Security"),
+]
+CHANNEL_PERMISSION_KEYS = {"channel_force","channel_normal","channel_payment","channel_whatsapp","channel_security"}
+
+def child_admin_permission_for_callback(data):
+    if data == "user:admin_home":
+        return "__any__"
+    if data.startswith("user:admin_broadcast"):
+        return "broadcast"
+    if data.startswith(("user:admin_earnings", "user:earning:")):
+        return "earning_settings"
+    if data.startswith("user:admin_font"):
+        return "font_settings"
+    if data.startswith(("user:admin_tasks", "user:taskadmin:", "user:taskstatus")):
+        return "task_settings"
+    if data.startswith(("user:admin_balance", "user:balance:")):
+        return "balance_settings"
+    if data.startswith(("user:admin_withdrawal", "user:wd:")):
+        return "withdrawal_settings"
+    if data.startswith("user:admin_channels"):
+        return "channel_settings"
+    if data.startswith("user:channel_add:force") or data.startswith("user:channel_list:force") or data.startswith("user:channel_remove:force"):
+        return "channel_force"
+    if data.startswith("user:channel_add:normal") or data.startswith("user:channel_list:normal") or data.startswith("user:channel_remove:normal"):
+        return "channel_normal"
+    if data.startswith("user:channel_add:payment") or data.startswith("user:channel_remove:payment"):
+        return "channel_payment"
+    if data.startswith("user:channel_add:whatsapp") or data.startswith("user:channel_list:whatsapp") or data.startswith("user:channel_remove:whatsapp"):
+        return "channel_whatsapp"
+    if data.startswith("user:channel_security"):
+        return "channel_security"
+    return None
+
+def child_admin_permission_for_state(state):
+    if state == "admin_broadcast_message": return "broadcast"
+    if state.startswith(("earning_set:", "earning_gift_", "channel_add_", "channel_remove_")): 
+        if state.startswith("earning_"): return "earning_settings"
+        if "force" in state: return "channel_force"
+        if "normal" in state: return "channel_normal"
+        if "payment" in state: return "channel_payment"
+        if "whatsapp" in state: return "channel_whatsapp"
+    if state.startswith(("withdrawal_",)): return "withdrawal_settings"
+    if state.startswith(("balance_",)): return "balance_settings"
+    if state.startswith(("task_",)): return "task_settings"
+    return None
+
+def child_admin_allowed(context, telegram_id, permission):
+    owner_id = child_admin_id(context)
+    if int(telegram_id) == owner_id:
+        return True
+    if not permission:
+        return False
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        admin = BotAdmin.query.filter_by(bot_id=record_id, telegram_id=int(telegram_id)).first()
+        permissions = dict(admin.permissions or {}) if admin else {}
+        if not admin:
+            return False
+        if permission == "__any__":
+            return any(bool(v) for v in permissions.values())
+        if permission == "channel_settings":
+            return any(bool(permissions.get(k)) for k in CHANNEL_PERMISSION_KEYS)
+        return bool(permissions.get(permission, False))
+
+def child_admin_panel_keyboard(context, telegram_id):
+    owner = int(telegram_id) == child_admin_id(context)
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        admin = None if owner else BotAdmin.query.filter_by(bot_id=record_id, telegram_id=int(telegram_id)).first()
+        permissions = dict(admin.permissions or {}) if admin else {}
+        owner_user = User.query.filter_by(telegram_id=telegram_id).first()
+        can_restore = bool(owner and owner_user and owner_user.is_premium and
+                           (lambda x: x.get("expired") and x.get("created_with_premium"))(premium_lifecycle_for_bot(record_id)))
+    rows = []
+    if owner or permissions.get("broadcast"): rows.append([InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast")])
+    channel_access = owner or any(permissions.get(k) for k in CHANNEL_PERMISSION_KEYS)
+    if channel_access: rows.append([InlineKeyboardButton("⚙️ Channel Settings", callback_data="user:admin_channels")])
+    if owner or permissions.get("earning_settings"): rows.append([InlineKeyboardButton("💰 Earning Settings", callback_data="user:admin_earnings")])
+    if owner or permissions.get("font_settings"): rows.append([InlineKeyboardButton("🔤 Font", callback_data="user:admin_font")])
+    if owner or permissions.get("task_settings"): rows.append([InlineKeyboardButton("📋 Task Settings", callback_data="user:admin_tasks")])
+    if owner or permissions.get("balance_settings"): rows.append([InlineKeyboardButton("💰 Balance Settings", callback_data="user:admin_balance")])
+    if owner or permissions.get("withdrawal_settings"): rows.append([InlineKeyboardButton("💳 Withdrawal Settings", callback_data="user:admin_withdrawal")])
+    if owner:
+        rows.append([InlineKeyboardButton("👥 Admin Management", callback_data="user:admin_manage:open")])
+    if can_restore:
+        rows.append([InlineKeyboardButton("♻️ Return Data", callback_data="user:premium_return:ask")])
+    return InlineKeyboardMarkup(rows or [[InlineKeyboardButton("⬅️ User Menu", callback_data="user:menu:home")]])
+
+def child_admin_management_keyboard(premium):
+    rows = [
+        [InlineKeyboardButton("➕ Add Admin", callback_data="user:admin_manage:add"),
+         InlineKeyboardButton("➖ Remove Admin", callback_data="user:admin_manage:remove")],
+        [InlineKeyboardButton("👥 View Current Admins", callback_data="user:admin_manage:current"),
+         InlineKeyboardButton("📜 View Admin History", callback_data="user:admin_manage:history")],
+    ]
+    if premium:
+        rows.append([InlineKeyboardButton("🔐 Set Admin Permission", callback_data="user:admin_manage:permissions")])
+    rows.append([InlineKeyboardButton("⬅️ Admin Panel", callback_data="user:admin_home")])
+    return InlineKeyboardMarkup(rows)
+
+def child_admin_permission_keyboard(context, page):
+    selected = list(context.user_data.get("admin_permission_targets", []))
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    keys = CHANNEL_PERMISSION_KEYS if page == "channels" else {k for k, _ in ADMIN_PERMISSION_LABELS if k not in CHANNEL_PERMISSION_KEYS}
+    with flask_app.app_context():
+        admins = BotAdmin.query.filter(BotAdmin.bot_id == record_id, BotAdmin.telegram_id.in_(selected)).all() if selected else []
+        perms = {int(a.telegram_id): dict(a.permissions or {}) for a in admins}
+    rows = []
+    for key, label in ADMIN_PERMISSION_LABELS:
+        if key not in keys: continue
+        allowed = bool(selected) and all(perms.get(uid, {}).get(key, False) for uid in selected)
+        rows.append([InlineKeyboardButton(("✅ ALLOW " if allowed else "🚫 DENY ") + label,
+                                          callback_data=f"user:admin_manage:perm_toggle:{page}:{key}")])
+    rows.append([InlineKeyboardButton("➡️ Next: Channel Settings" if page == "panel" else "💾 Save Permissions",
+                                      callback_data="user:admin_manage:perm_next" if page == "panel" else "user:admin_manage:perm_save")])
+    if page == "channels":
+        rows.append([InlineKeyboardButton("⬅️ Previous: Admin Panel", callback_data="user:admin_manage:perm_back")])
+    return InlineKeyboardMarkup(rows)
+
+async def child_admin_log(context, telegram_id, action):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    try:
+        with flask_app.app_context():
+            db.session.add(AdminActionLog(bot_id=record_id, admin_telegram_id=int(telegram_id), action=str(action)[:300]))
+            db.session.commit()
+    except Exception:
+        db.session.rollback()
+        log.exception("Could not record created-bot admin action")
 
 async def child_menu(message, name, first_visit=False, welcome_bonus_notice="", record_id=None, telegram_user=None, context=None):
     suffix = "Your account is ready. Choose an option below." if first_visit else "Select an option below."
