@@ -503,7 +503,11 @@ async def show_inbox_category(bot, chat_id, category):
         active_category = active.category if active else None
     if active:
         if active_category == category:
-            await show_inbox_item(bot, chat_id, active.id)
+            await bot.send_message(
+                chat_id,
+                f"⏳ The current {labels[category].lower()} item has already been sent to you. "
+                "Reply to it or press Ignore to receive the next queued message."
+            )
         else:
             await bot.send_message(
                 chat_id,
