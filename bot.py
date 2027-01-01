@@ -34,6 +34,7 @@ MAIN_MENU = [
     ["📢 Promotion"],
 ]
 ADMIN_MENU = [
+    ["🟢 Start BOT WORLD", "🔴 Stop BOT WORLD"],
     ["🔎 Search User", "✉️ Message User"],
     ["💎 Activate Premium", "📋 Premium Users"],
     ["➖ Disable Premium", "🚫 Ban User"],
@@ -76,6 +77,14 @@ async def enforce_ban_for_every_update(update: Update, context: ContextTypes.DEF
     user = update.effective_user
     if not user or is_owner(user.id):
         return
+    if context.application.bot_data.get("platform_stopped", False):
+        query = update.callback_query
+        message = update.effective_message
+        if query:
+            await query.answer("BOT WORLD is temporarily stopped by its owner.", show_alert=True)
+        elif message:
+            await message.reply_text("⛔ BOT WORLD is temporarily stopped. Please try again later.")
+        raise ApplicationHandlerStop
     with flask_app.app_context():
         record = User.query.filter_by(telegram_id=int(user.id)).first()
         banned = bool(record and record.banned)
@@ -663,6 +672,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if is_owner(uid) and text in sum(ADMIN_MENU, []):
         clear_flow(context)
+        if text == "🟢 Start BOT WORLD":
+            context.application.bot_data["platform_stopped"] = False
+            await update.effective_message.reply_text("✅ BOT WORLD has been started. User access is enabled.", reply_markup=admin_kb())
+            return
+        if text == "🔴 Stop BOT WORLD":
+            context.application.bot_data["platform_stopped"] = True
+            await update.effective_message.reply_text("⛔ BOT WORLD has been stopped. User access is disabled until you press Start.", reply_markup=admin_kb())
+            return
         if text == "⬅️ Main Menu":
             await update.effective_message.reply_text("BOT WORLD main menu.", reply_markup=main_kb())
             return
@@ -1924,16 +1941,20 @@ async def verify_created_bot_member(user_details):
         return False
 
 
-async def child_join_prompt(target, name):
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📢 Join @Elior_updates", url="https://t.me/Elior_updates")],
-        [InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")],
-    ])
+async def child_join_prompt(target, name, context=None):
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0)) if context else 0
+    with flask_app.app_context():
+        settings = child_settings(record_id) if record_id else {}
+        developer_required = bool(settings.get("developer_channel_enabled", True))
+    rows = []
+    if developer_required:
+        rows.append([InlineKeyboardButton("📢 Join @Elior_updates", url="https://t.me/Elior_updates")])
+    rows.append([InlineKeyboardButton("✅ I've Joined", callback_data="join:verify")])
+    prompt = "Please join our required channel first. After joining, tap I've Joined.\n\n" if developer_required else "Tap I've Joined to continue.\n\n"
     await target.reply_text(
-        f"👋 Welcome to {name}!\n\n"
-        "Please join our required channel first. After joining, tap I've Joined.\n\n"
+        f"👋 Welcome to {name}!\n\n" + prompt +
         "BOT WORLD will verify your membership and send the result back to this bot.",
-        reply_markup=keyboard
+        reply_markup=InlineKeyboardMarkup(rows)
     )
 
 
@@ -1955,6 +1976,8 @@ def child_channel_settings_markup(record_id, owner_id):
             "🔐 Channel Security" + (" 🟢" if settings.get("channel_security_enabled") else " ⚪"),
             callback_data="user:channel_security"
         )])
+        if settings.get("developer_channel_enabled", True):
+            rows.append([InlineKeyboardButton("➖ Remove Developer Channel", callback_data="user:channel_remove:developer")])
         rows.append([InlineKeyboardButton("➖ Remove Payment Channel", callback_data="user:channel_remove:payment")])
     rows.extend([
         [InlineKeyboardButton("➕ Add WhatsApp Channel", callback_data="user:channel_add:whatsapp"),
@@ -1981,7 +2004,7 @@ async def show_child_channel_settings(message, context):
         "⚙️ CHANNEL SETTINGS",
         "",
         f"🔐 Channel Security: {'ON' if settings.get('channel_security_enabled') else 'OFF'}",
-        f"📢 Developer Channel: @Elior_updates",
+        f"📢 Developer Channel: {'@Elior_updates' if settings.get('developer_channel_enabled', True) else 'Removed'}",
         f"➕ Force Join Channels: {len(force)}",
         f"➕ Normal Channels: {len(normal)}",
         f"💳 Payment Channel: {'Payment Channel' if payment else 'Not set'}",
@@ -1989,7 +2012,7 @@ async def show_child_channel_settings(message, context):
         f"🔢 WhatsApp Appearance Count: {appearance}",
     ]
     if not premium:
-        summary.append("\n🔒 Premium is required for Channel Security and Remove Payment Channel.")
+        summary.append("\n🔒 Premium is required for Channel Security, Remove Developer Channel and Remove Payment Channel.")
     await message.reply_text(
         "\n".join(summary),
         reply_markup=child_channel_settings_markup(record_id, owner_id)
@@ -2030,15 +2053,16 @@ async def resolve_child_admin_channel(bot, link, require_admin=True):
 
 
 async def child_required_channels_ok(bot, record_id, uid):
-    if not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
-        return False, "developer"
     with flask_app.app_context():
         settings = child_settings(record_id)
+        developer_required = bool(settings.get("developer_channel_enabled", True))
         required = (
             list(settings.get("force_join_channels", []) or [])
             + list(settings.get("normal_channels", []) or [])
             + ([settings["payment_channel"]] if settings.get("payment_channel") else [])
         )
+    if developer_required and not await verify_created_bot_member({"id": uid, "created_bot_id": record_id}):
+        return False, "developer"
     for channel in required:
         try:
             member = await bot.get_chat_member(chat_id=int(channel["chat_id"]), user_id=int(uid))
@@ -3938,6 +3962,26 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             rows.append([InlineKeyboardButton("🗑 " + title, callback_data=f"user:channel_remove:{kind}:{index}")])
         rows.append([InlineKeyboardButton("⬅️ Channel Settings", callback_data="user:admin_channels")])
         await q.message.reply_text("Select a channel to remove:", reply_markup=InlineKeyboardMarkup(rows))
+        return
+
+    if data == "user:channel_remove:developer":
+        if not child_admin_allowed(context, uid, "channel_settings"):
+            return
+        with flask_app.app_context():
+            owner = User.query.filter_by(telegram_id=uid).first()
+            if not owner or not owner.is_premium:
+                await q.answer("Remove Developer Channel is available to Premium owners only.", show_alert=True)
+                return
+            config = BotConfiguration.query.filter_by(bot_id=record_id).first()
+            if not config:
+                config = BotConfiguration(bot_id=record_id, settings={})
+                db.session.add(config)
+            settings = dict(config.settings or {})
+            settings["developer_channel_enabled"] = False
+            config.settings = settings
+            db.session.commit()
+        await q.answer("Developer Channel removed from this bot's join requirements.")
+        await show_child_channel_settings(q.message, context)
         return
 
     if data.startswith("user:channel_remove:"):
