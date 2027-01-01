@@ -693,7 +693,9 @@ def botworld_support_answer(message):
     escalation_terms = (
         "banned", "unban", "blocked my account", "account restricted",
         "payment", "transfer", "receipt", "premium not", "premium didn't",
-        "premium didnt", "i bought", "i purchased", "withdrawal failed",
+        "premium didnt", "i bought", "i purchased", "i paid", "payment made",
+        "sent payment", "didn't reply", "did not reply", "no reply",
+        "not replied", "no response", "withdrawal failed",
         "withdraw failed", "money missing", "wrong balance", "refund",
         "not responding", "not working", "error", "bug", "failed",
         "failure", "complaint", "please review"
@@ -1345,9 +1347,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     raise RuntimeError("The message sender could not be found.")
                 target_id = int(user.telegram_id)
                 category = item.category
+            reply_heading = "👑 BOT WORLD OWNER'S REPLY" if category == "support" else "💬 BOT WORLD ADMIN REPLY"
             await context.bot.send_message(
                 chat_id=target_id,
-                text=f"💬 BOT WORLD ADMIN REPLY\n\n{text}",
+                text=f"{reply_heading}\n\n{text}",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Reply", callback_data=f"userreply:{uid}")]])
             )
             with flask_app.app_context():
