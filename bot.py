@@ -938,6 +938,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 target.premium_until = None
                 target.premium_activated_by = None
+                # Commit the plan change before the expiry scanner reads it in its own app context.
+                db.session.commit()
                 # Preserve only bots that actually had owner-configured settings.
                 disabled_bot_ids = apply_premium_expiry_resets(reason="disabled")
                 configured_bot_ids = []
@@ -1569,7 +1571,8 @@ def child_admin_panel_keyboard(context, telegram_id):
         permissions = dict(admin.permissions or {}) if admin else {}
         owner_user = User.query.filter_by(telegram_id=telegram_id).first()
         can_restore = bool(owner and owner_user and owner_user.is_premium and
-                           (lambda x: x.get("expired") and x.get("created_with_premium"))(premium_lifecycle_for_bot(record_id)))
+                           (lambda x: x.get("expired") and x.get("created_with_premium")
+                            and x.get("configured_before_expiry") and isinstance(x.get("backup"), dict))(premium_lifecycle_for_bot(record_id)))
     controls = []
     if owner or permissions.get("broadcast"): controls.append(InlineKeyboardButton("📢 Broadcast", callback_data="user:admin_broadcast"))
     channel_access = owner or any(permissions.get(k) for k in CHANNEL_PERMISSION_KEYS)
@@ -2177,7 +2180,9 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
     with flask_app.app_context():
         lifecycle = premium_lifecycle_for_bot(record_id)
         owner = User.query.filter_by(telegram_id=child_admin_id(context)).first()
-        owner_can_restore = bool(owner and owner.is_premium and lifecycle.get("expired") and lifecycle.get("created_with_premium"))
+        owner_can_restore = bool(owner and owner.is_premium and lifecycle.get("expired")
+                                 and lifecycle.get("created_with_premium") and lifecycle.get("configured_before_expiry")
+                                 and isinstance(lifecycle.get("backup"), dict))
     if lifecycle.get("expired"):
         if telegram_user.id == child_admin_id(context) and owner_can_restore:
             await update.effective_message.reply_text(
@@ -2307,7 +2312,9 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
     with flask_app.app_context():
         lifecycle = premium_lifecycle_for_bot(record_id)
         owner = User.query.filter_by(telegram_id=telegram_user.id).first()
-        can_restore = bool(owner and owner.is_premium and lifecycle.get("expired") and lifecycle.get("created_with_premium"))
+        can_restore = bool(owner and owner.is_premium and lifecycle.get("expired")
+                           and lifecycle.get("created_with_premium") and lifecycle.get("configured_before_expiry")
+                           and isinstance(lifecycle.get("backup"), dict))
     await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
@@ -2548,7 +2555,9 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         with flask_app.app_context():
             lifecycle_home = premium_lifecycle_for_bot(record_id)
             owner_home = User.query.filter_by(telegram_id=uid).first()
-            can_return_home = bool(owner_home and owner_home.is_premium and lifecycle_home.get("expired") and lifecycle_home.get("created_with_premium"))
+            can_return_home = bool(owner_home and owner_home.is_premium and lifecycle_home.get("expired")
+                                   and lifecycle_home.get("created_with_premium") and lifecycle_home.get("configured_before_expiry")
+                                   and isinstance(lifecycle_home.get("backup"), dict))
         await q.message.reply_text(
             f"👑 Welcome to the Admin Panel, @{context.application.bot.username}!\n\nKindly choose what you'd like to change or edit.",
             reply_markup=child_admin_panel_keyboard(context, uid)
