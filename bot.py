@@ -2314,7 +2314,13 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
     with flask_app.app_context():
         settings = child_settings(record_id)
         verification_enabled = settings.get("verification_enabled", False) is True
-    if not verification_enabled:
+        existing_user = BotUser.query.filter_by(
+            bot_id=record_id, telegram_id=int(telegram_user.id)
+        ).first()
+        identity_already_verified = bool(existing_user and existing_user.identity_verified)
+    # Identity verification is a one-time step. Returning verified users still
+    # pass the channel and WhatsApp join flow, but never receive another ticket.
+    if not verification_enabled or identity_already_verified:
         await open_created_bot_menu(message, context, telegram_user, referrer_id)
         return
     ticket = secrets.token_urlsafe(32)
