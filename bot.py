@@ -4045,7 +4045,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.message.reply_text("✅ Withdrawal account saved.")
         context.user_data["withdraw_account"] = account
         context.user_data["child_state"] = "withdraw_amount"
-        await q.message.reply_text("💸 Enter the amount you would like to withdraw.")
+        await q.message.reply_text(f"💸 Enter the amount you would like to withdraw in {CHILD_CURRENCY_NAME.get()} (numbers only).")
         return
     if data in ("user:withdraw:confirm", "user:withdraw:decline"):
         preview = context.user_data.pop("withdraw_preview", None)
