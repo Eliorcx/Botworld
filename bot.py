@@ -2571,6 +2571,63 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=child_user_keyboard()
         )
 
+async def child_channel_security_monitor(bot, record_id):
+    """Periodically enforce protected-channel membership for referred users."""
+    while True:
+        try:
+            await asyncio.sleep(45)
+            with flask_app.app_context():
+                settings = child_settings(record_id)
+                if not settings.get("channel_security_enabled"):
+                    continue
+                invitees = BotUser.query.filter(
+                    BotUser.bot_id == record_id, BotUser.referred_by.isnot(None)
+                ).all()
+                candidates = [
+                    (row.id, int(row.telegram_id))
+                    for row in invitees
+                    if ReferralSecurityRecord.query.filter_by(
+                        bot_id=record_id, invitee_id=row.id
+                    ).first()
+                ]
+            for invitee_id, telegram_id in candidates:
+                member_ok = await child_security_membership_ok(bot, record_id, telegram_id)
+                if member_ok:
+                    continue
+                with flask_app.app_context():
+                    record = ReferralSecurityRecord.query.filter_by(
+                        bot_id=record_id, invitee_id=invitee_id
+                    ).with_for_update().first()
+                    invitee = db.session.get(BotUser, invitee_id)
+                    if not record or not invitee:
+                        continue
+                    if not record.deducted:
+                        inviter = db.session.get(BotUser, record.inviter_id)
+                        if inviter:
+                            inviter.balance = max(0, float(inviter.balance or 0) - float(record.reward_amount or 0))
+                        record.deducted = True
+                        record.deducted_at = utcnow()
+                    invitee.channel_verified = False
+                    db.session.commit()
+                try:
+                    await child_join_prompt(
+                        SimpleNamespace(reply_text=lambda *args, **kwargs: bot.send_message(
+                            chat_id=telegram_id, text=args[0], **kwargs
+                        )),
+                        "this bot",
+                        SimpleNamespace(application=SimpleNamespace(bot_data={
+                            "botworld_record_id": record_id
+                        })),
+                        notice="🔒 CHANNEL SECURITY\n\nYou left a protected channel. Rejoin ALL required channels to restore access."
+                    )
+                except Exception as exc:
+                    log.debug("Could not notify security-blocked user %s: %s", telegram_id, str(exc)[:140])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Channel Security monitor failed for bot %s", record_id)
+
+
 async def start_managed_bot(record_id: int):
     """Start one saved bot and return only after its polling loop is running."""
     async with MANAGED_BOTS_LOCK:
@@ -2614,6 +2671,9 @@ async def start_managed_bot(record_id: int):
             await child.updater.start_polling(
                 drop_pending_updates=False,
                 allowed_updates=Update.ALL_TYPES
+            )
+            child.bot_data["channel_security_task"] = asyncio.create_task(
+                child_channel_security_monitor(child.bot, int(record_id))
             )
             MANAGED_BOTS[int(record_id)] = child
             log.info("Created bot is online: record=%s name=%s", record_id, bot_name)
@@ -2659,6 +2719,13 @@ async def stop_all_created_bots(application: Application):
         MANAGED_BOTS.clear()
     for record_id, child in running:
         try:
+            security_task = child.bot_data.get("channel_security_task")
+            if security_task:
+                security_task.cancel()
+                try:
+                    await security_task
+                except asyncio.CancelledError:
+                    pass
             if child.updater and child.updater.running:
                 await child.updater.stop()
             if child.running:
