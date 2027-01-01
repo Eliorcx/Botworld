@@ -3718,7 +3718,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         elif status == "pending":
             rows.append([InlineKeyboardButton("⏳ Awaiting Approval", callback_data="user:taskstatus")])
         else:
-            rows.append([InlineKeyboardButton("✅ I've Joined" if task.get("kind") == "auto" else "📨 Submit for Approval",
+            rows.append([InlineKeyboardButton("🎯 Claim Task" if task.get("kind") == "auto" else "📨 Submit for Approval",
                                                callback_data=f"user:taskdone:{key}")])
         await q.message.reply_text(
             f"📋 {task.get('title', 'Task')}\n\n{str(task.get('description', ''))[:2500]}\n\nReward: {child_money(task.get('reward', 0))}",
@@ -3759,7 +3759,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     completion.approved_at = utcnow()
                     user.balance = float(user.balance or 0) + float(task.get("reward", 0) or 0)
                 db.session.commit()
-            await q.message.reply_text("✅ Telegram task approved automatically. Reward added: " + child_money(task.get("reward", 0)))
+            await q.message.reply_text("✅ Task completed successfully. Your reward has been added to your balance instantly: " + child_money(task.get("reward", 0)))
             return
         if completion and completion.status == "pending":
             await q.answer("Your task is already awaiting approval.", show_alert=True)
