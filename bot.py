@@ -4286,7 +4286,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     try:
                         await context.bot.send_message(
                             chat_id=child_admin_id(context),
-                            text=f"⚠️ Withdrawal WD-{request_id} was recorded, but Telegram could not post its payment notification to the configured Payment Channel. Error: {str(exc)[:700]}\\n\\nCheck that the channel is still accessible and this bot can post messages there."
+                            text=f"⚠️ Withdrawal WD-{request_id} was recorded, but Telegram could not post its payment notification to the configured Payment Channel. Error: {str(exc)[:700]}\n\nCheck that the channel is still accessible and this bot can post messages there."
                         )
                     except Exception:
                         log.exception("Could not notify owner about failed paid payment-channel delivery for withdrawal %s", request_id)
