@@ -2757,8 +2757,38 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("❌ Your message could not be delivered.", reply_markup=child_user_keyboard())
         return
     if state == "gift_code":
+        code_text = text.strip().upper()
         context.user_data.pop("child_state", None)
-        await update.effective_message.reply_text("❌ This gift code is invalid or expired.", reply_markup=child_user_keyboard())
+        try:
+            with flask_app.app_context():
+                user = BotUser.query.filter_by(bot_id=record_id, telegram_id=uid).first()
+                gift = GiftCode.query.filter(db.func.upper(GiftCode.code) == code_text).with_for_update().first()
+                if not user or not gift:
+                    raise ValueError("This gift code is invalid.")
+                existing = GiftCodeRedemption.query.filter_by(
+                    gift_code_id=gift.id, bot_user_id=user.id
+                ).first()
+                if existing:
+                    raise ValueError("You have already used this gift code.")
+                used = GiftCodeRedemption.query.filter_by(gift_code_id=gift.id).count()
+                if used >= int(gift.max_uses):
+                    raise ValueError("This gift code has reached its usage limit.")
+                user.balance = (user.balance or 0) + gift.amount
+                db.session.add(GiftCodeRedemption(
+                    gift_code_id=gift.id, bot_user_id=user.id, bot_id=record_id
+                ))
+                reward = gift.amount
+                db.session.commit()
+            await update.effective_message.reply_text(
+                f"🎉 GIFT CODE REDEEMED\\n\\nCode: {code_text}\\nAmount added: {child_money(reward)}",
+                reply_markup=child_user_keyboard()
+            )
+        except ValueError as exc:
+            await update.effective_message.reply_text(f"❌ {exc}", reply_markup=child_user_keyboard())
+        except Exception:
+            db.session.rollback()
+            log.exception("Gift code redemption failed for bot %s user %s", record_id, uid)
+            await update.effective_message.reply_text("❌ The gift code could not be redeemed right now. Please try again.", reply_markup=child_user_keyboard())
         return
 
     if text == "👤 Account":
