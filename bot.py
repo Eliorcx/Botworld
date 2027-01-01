@@ -2423,6 +2423,9 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if uid == owner_id and text.lower() in {"cancel", "❌ cancel", "/cancel", "⬅️ user menu"}:
         context.user_data.pop("child_state", None)
+        context.user_data.pop("earning_pending_gift_code", None)
+        context.user_data.pop("earning_pending_gift_max", None)
+        context.user_data.pop("pending_channel_title", None)
         await update.effective_message.reply_text(
             "Action cancelled. Returning to the user menu.",
             reply_markup=child_user_keyboard()
