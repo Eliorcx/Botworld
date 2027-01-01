@@ -127,6 +127,32 @@ class BotAdmin(db.Model):
     )
 
 
+class BotUser(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    telegram_id = db.Column(db.BigInteger, nullable=False, index=True)
+    username = db.Column(db.String(100))
+    first_name = db.Column(db.String(150))
+    balance = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    referred_by = db.Column(db.Integer, db.ForeignKey("bot_user.id"))
+    admin_notice_sent = db.Column(db.Boolean, nullable=False, default=False)
+    bonus_next_at = db.Column(db.DateTime(timezone=True))
+    saved_withdrawal_account = db.Column(db.String(300))
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class BotWithdrawal(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("created_bot.id"), nullable=False, index=True)
+    bot_user_id = db.Column(db.Integer, db.ForeignKey("bot_user.id"), nullable=False, index=True)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    fee = db.Column(db.Numeric(18, 2), nullable=False, default=0)
+    net_amount = db.Column(db.Numeric(18, 2), nullable=False)
+    account = db.Column(db.String(300), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class SupportMessage(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
