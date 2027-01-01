@@ -1553,7 +1553,7 @@ async def send_withdrawal_status(bot, chat_id, status, withdrawal, user, context
         photo = child_settings(rid).get("withdrawal_photo_" + status)
         caption = withdrawal_status_text(status, fresh_withdrawal, fresh_user, context, reason)
         if suffix:
-            caption += "\\n\\n" + suffix.strip()
+            caption += "\n\n" + suffix.strip()
     if photo:
         await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
     else:
