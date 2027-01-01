@@ -1775,6 +1775,23 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             settings = dict(config.settings or {})
             settings["channel_security_enabled"] = data.endswith(":on")
             config.settings = settings
+            if settings["channel_security_enabled"]:
+                try:
+                    reward_amount = max(0.0, float(settings.get("referral_reward", 0) or 0))
+                except (TypeError, ValueError):
+                    reward_amount = 0.0
+                invitees = BotUser.query.filter(
+                    BotUser.bot_id == record_id, BotUser.referred_by.isnot(None)
+                ).all()
+                for invitee in invitees:
+                    existing_record = ReferralSecurityRecord.query.filter_by(
+                        bot_id=record_id, invitee_id=invitee.id
+                    ).first()
+                    if not existing_record:
+                        db.session.add(ReferralSecurityRecord(
+                            bot_id=record_id, invitee_id=invitee.id,
+                            inviter_id=invitee.referred_by, reward_amount=reward_amount
+                        ))
             db.session.commit()
             enabled = settings["channel_security_enabled"]
         await q.message.reply_text(
