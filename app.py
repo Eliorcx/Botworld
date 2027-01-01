@@ -486,23 +486,33 @@ def miniapp_verify_page(ticket):
 .card{width:min(90%,420px);padding:34px 26px;text-align:center;background:#18243a;border:1px solid #34445f;border-radius:22px;box-shadow:0 18px 55px #0006}
 .spinner{width:66px;height:66px;border:5px solid #ffffff25;border-top-color:#69a7ff;border-radius:50%;margin:8px auto 24px;animation:spin .85s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}h2{margin:0 0 12px}p{color:#c8d4e8;line-height:1.55}.status{font-size:14px;color:#8fbaff;margin-top:18px}
-.failed .spinner{animation:none;border-color:#ff7373}.success .spinner{animation:none;border-color:#62d99b}
+.letters{display:flex;justify-content:center;gap:8px;margin:20px 0 8px}.letter{width:38px;height:42px;border:1px solid #405474;border-radius:10px;display:grid;place-items:center;font-size:20px;font-weight:700;color:#71829d;opacity:.35;transform:scale(.94);transition:all .25s}.letter.done{opacity:1;color:#fff;background:#25466e;border-color:#69a7ff;transform:scale(1)}.failed .spinner{animation:none;border-color:#ff7373}.success .spinner{animation:none;border-color:#62d99b}
 </style></head><body><main class="card" id="card"><div class="spinner"></div><h2 id="heading">Verifying your account</h2>
-<p id="message">Please wait while BOT WORLD securely confirms the Telegram account that opened this Mini App.</p><div class="status" id="status">Connecting to Telegram…</div></main>
+<p id="message">BOT WORLD is checking the Telegram account connected to this bot. Please keep this page open.</p>
+<div class="letters" id="letters"><span class="letter">V</span><span class="letter">E</span><span class="letter">R</span><span class="letter">I</span><span class="letter">F</span><span class="letter">Y</span></div>
+<div class="status" id="status">Starting verification…</div></main>
 <script>
-(function(){
- const ticket = __TICKET__;
- const card=document.getElementById("card"), heading=document.getElementById("heading"), message=document.getElementById("message"), status=document.getElementById("status");
- function fail(text){card.classList.add("failed");heading.textContent="Verification could not be completed";message.textContent=text;status.textContent="Return to your Telegram bot and try again.";}
+(async function(){
+ const ticket=__TICKET__;
+ const card=document.getElementById("card"),heading=document.getElementById("heading"),message=document.getElementById("message"),status=document.getElementById("status");
+ const letters=Array.from(document.querySelectorAll(".letter"));
+ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ function fail(text){card.classList.add("failed");heading.textContent="Unverified";message.textContent=text;status.textContent="Return to the Telegram bot. Your account has not been verified.";}
  const webApp=window.Telegram&&window.Telegram.WebApp;
- if(!webApp){fail("Open this link from Telegram using the Verify Your Account button.");return;}
+ if(!webApp){fail("Open this page from the Verify Your Account button inside Telegram.");return;}
  webApp.ready();webApp.expand();
- if(!webApp.initData){fail("Telegram did not provide a signed account session. Reopen the button inside Telegram.");return;}
- status.textContent="Checking signed Telegram identity…";
- fetch("/api/miniapp/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:ticket,init_data:webApp.initData})})
- .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok||!data.ok)throw new Error(data.error||"Verification failed.");return data;})
- .then(()=>{card.classList.add("success");heading.textContent="Account verified";message.textContent="Your Telegram identity has been confirmed. Returning you to the bot…";status.textContent="Complete";setTimeout(()=>webApp.close(),650);})
- .catch(error=>fail(error.message||"Verification failed. Please try again."));
+ if(!webApp.initData){fail("Telegram did not provide a signed account session. Reopen verification from the bot.");return;}
+ let finished=false;
+ const animation=(async()=>{do{for(let i=0;i<letters.length;i++){letters.forEach((letter,index)=>letter.classList.toggle("done",index<=i));status.textContent="Verifying… "+letters.slice(0,i+1).map(letter=>letter.textContent).join("");await delay(650);}}while(!finished);})();
+ try{
+   const response=await fetch("/api/miniapp/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket:ticket,init_data:webApp.initData})});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok||!data.ok)throw new Error(data.error||"Verification failed.");
+   finished=true;await animation;
+   letters.forEach(letter=>letter.classList.add("done"));
+   card.classList.add("success");heading.textContent="VERIFIED";message.textContent="Your Telegram account has been verified successfully.";status.textContent="Verification complete";
+   await delay(1800);webApp.close();
+ }catch(error){finished=true;await animation;fail(error.message||"Verification failed. Please try again.");}
 })();
 </script></body></html>"""
     return page.replace("__TICKET__", safe_ticket), 200
@@ -540,31 +550,22 @@ def miniapp_verify_api():
         telegram_user = json.loads(parsed.get("user", "{}"))
         if int(telegram_user.get("id") or 0) != int(session.telegram_id):
             raise ValueError("This verification link belongs to a different Telegram account.")
-        query_id = parsed.get("query_id")
-        if not query_id:
-            raise ValueError("Telegram did not provide the Mini App return session. Open verification from the bot's inline button.")
-        telegram_request("answerWebAppQuery", child_token, {
-            "web_app_query_id": query_id,
-            "result": {
-                "type": "article",
-                "id": ticket[:60],
-                "title": "Account verified",
-                "input_message_content": {
-                    "message_text": "✅ Your Telegram account has been verified. Tap Continue to open the bot menu."
-                },
-                "reply_markup": {
-                    "inline_keyboard": [[{
-                        "text": "➡️ Continue to Bot",
-                        "callback_data": "join:verified:" + ticket
-                    }]]
-                }
+        telegram_request("sendMessage", child_token, {
+            "chat_id": int(session.telegram_id),
+            "text": "✅ You have been verified.\n\nTap Continue to Bot to open the main menu.",
+            "reply_markup": {
+                "inline_keyboard": [[{
+                    "text": "➡️ Continue to Bot",
+                    "callback_data": "join:verified:" + ticket
+                }]]
             }
         })
     except (ValueError, TypeError, json.JSONDecodeError, InvalidToken, RuntimeError) as exc:
+        db.session.rollback()
         return jsonify({"ok": False, "error": str(exc) or "Verification failed."}), 401
     except Exception:
         db.session.rollback()
-        app.logger.exception("Could not return Mini App verification result to Telegram")
+        app.logger.exception("Could not send the verification result to Telegram")
         return jsonify({"ok": False, "error": "Telegram could not receive the verification result. Please reopen the button."}), 502
 
     session.verified_at = now
