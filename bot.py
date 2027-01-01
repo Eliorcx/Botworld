@@ -2332,11 +2332,36 @@ async def notify_premium_expiry_to_bot_users(record_id, child):
 
 
 async def premium_expiry_monitor(application):
-    """Periodically snapshot expired owners' Premium-created bots and deliver downgrade notices."""
+    """Reconcile newly connected bots and deliver Premium lifecycle notices."""
     while True:
         try:
             await asyncio.sleep(30)
             changed = apply_premium_expiry_resets()
+
+            # The dashboard and Telegram polling process run separately. A bot
+            # reconnected through the dashboard must therefore be picked up
+            # from PostgreSQL without requiring a service restart.
+            with flask_app.app_context():
+                active_ids = [
+                    row.id for row in CreatedBot.query.filter_by(
+                        active=True, deleted=False
+                    ).order_by(CreatedBot.id.asc()).all()
+                ]
+            for record_id in active_ids:
+                if int(record_id) in MANAGED_BOTS:
+                    continue
+                try:
+                    child = await start_managed_bot(int(record_id))
+                    log.info("Reconnected bot runtime restored: record=%s", record_id)
+                except Exception as exc:
+                    if is_revoked_bot_token_error(exc):
+                        await disconnect_created_bot(int(record_id), reason=str(exc))
+                    else:
+                        log.warning(
+                            "Newly connected bot is not ready yet; will retry: record=%s error=%s",
+                            record_id, str(exc)[:200]
+                        )
+
             with flask_app.app_context():
                 pending_ids = [
                     row.id for row in CreatedBot.query.filter_by(deleted=False).all()
