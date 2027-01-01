@@ -2805,7 +2805,8 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except ValueError as exc:
             await update.effective_message.reply_text(f"❌ {exc}", reply_markup=child_user_keyboard())
         except Exception:
-            db.session.rollback()
+            with flask_app.app_context():
+                db.session.rollback()
             log.exception("Gift code redemption failed for bot %s user %s", record_id, uid)
             await update.effective_message.reply_text("❌ The gift code could not be redeemed right now. Please try again.", reply_markup=child_user_keyboard())
         return
