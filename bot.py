@@ -1503,9 +1503,10 @@ async def show_withdrawal_settings(message, context):
     await message.reply_text(
         "💳 WITHDRAWAL SETTINGS\n\n"
         f"Withdrawal: {withdrawal_state}\n"
+        f"Withdrawal Account: {settings.get('payment_channel', {}).get('title', 'Not set') if isinstance(settings.get('payment_channel'), dict) else 'Not set'}\n"
         f"Approve Withdrawals: {'ON' if settings.get('approve_withdrawals') else 'OFF'}\n"
-        f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') else 'Not set'}\n"
-        f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') or 'Not set'}",
+        f"Daily Amount Limit: {child_money(settings.get('daily_withdrawal_amount_limit')) if settings.get('daily_withdrawal_amount_limit') is not None else 'Not set'}\n"
+        f"Daily Withdrawal Count: {settings.get('daily_withdrawal_count_limit') if settings.get('daily_withdrawal_count_limit') is not None else 'Not set'}",
         reply_markup=withdrawal_settings_keyboard(settings, premium))
 
 def withdrawal_format_text(status, page, context):
@@ -4219,10 +4220,11 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             payment_channel=settings.get("payment_channel")
             owner=User.query.filter_by(telegram_id=child_admin_id(context)).first()
             owner_is_premium=bool(owner and owner.is_premium)
-            if not payment_channel and not owner_is_premium:
-                await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner has not set a Payment Channel.")
+            payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
+            if not payment_destination and not owner_is_premium:
+                await q.message.reply_text("⚠️ Withdrawal Unavailable. The bot owner has not set a Withdrawal Account.")
                 return
-            needs_approval=bool(settings.get("approve_withdrawals")) or (owner_is_premium and not payment_channel)
+            needs_approval=bool(settings.get("approve_withdrawals")) or (owner_is_premium and not payment_destination)
             request_row=BotWithdrawal(bot_id=record_id,bot_user_id=user.id,amount=preview["amount"],
                 fee=preview["fee"],net_amount=preview["net"],account=preview["account"],
                 status="pending" if needs_approval else "paid")
@@ -4230,7 +4232,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             db.session.add(request_row); db.session.commit()
             request_id=request_row.id
             created_withdrawal=request_row; created_user=user
-            payment_destination=int(payment_channel["chat_id"]) if isinstance(payment_channel,dict) and payment_channel.get("chat_id") else None
         context.user_data.pop("child_state", None)
         context.user_data.pop("withdraw_account", None)
         await q.edit_message_text(
