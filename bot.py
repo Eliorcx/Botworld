@@ -2540,7 +2540,8 @@ async def child_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     await query.answer()
     await child_cleanup_transition(
-        context, query.from_user.id, query.message.chat_id, query.message.message_id, "join"
+        context, query.from_user.id, query.message.chat_id, query.message.message_id,
+        "join-step:" + str(query.message.message_id)
     )
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     child_set_currency_context(record_id)
@@ -2648,7 +2649,8 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
     if not update.effective_user or not update.effective_message:
         return
     await child_cleanup_transition(
-        context, update.effective_user.id, update.effective_message.chat_id,
+        context, update.effective_user.id,
+        context.user_data.get("child_last_bot_chat_id") or update.effective_message.chat_id,
         context.user_data.get("child_last_bot_message_id"), "admin:home"
     )
     context.user_data["child_last_user_message_id"] = update.effective_message.message_id
@@ -2683,11 +2685,13 @@ async def managed_bot_admin_command(update: Update, context: ContextTypes.DEFAUL
         can_restore = bool(owner and owner.is_premium and lifecycle.get("expired")
                            and lifecycle.get("created_with_premium") and lifecycle.get("configured_before_expiry")
                            and isinstance(lifecycle.get("backup"), dict))
-    await update.effective_message.reply_text(
+    sent = await update.effective_message.reply_text(
         f"👑 Welcome to the Admin Panel, @{username}!\n\n"
         "Kindly choose what you'd like to change or edit.",
         reply_markup=child_admin_panel_keyboard(context, telegram_user.id)
     )
+    context.user_data["child_last_bot_message_id"] = sent.message_id
+    context.user_data["child_last_bot_chat_id"] = sent.chat_id
 
 
 async def child_bonus_countdown(bot, chat_id, message_id, expiry):
