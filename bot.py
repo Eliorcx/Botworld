@@ -4506,20 +4506,6 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
 
-async def child_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    if query.from_user.id != child_admin_id(context):
-        await query.answer("Only this bot's owner can reply.", show_alert=True)
-        return
-    await query.answer()
-    parts = (query.data or "").split(":")
-    if len(parts) != 3 or parts[1] != "reply" or not parts[2].isdigit():
-        return
-    context.user_data["child_state"] = "support_reply"
-    context.user_data["support_reply_user_id"] = int(parts[2])
-    await query.message.reply_text("↩️ Type your reply to this user. It will be delivered privately by this bot.")
-
-
 async def send_reuploaded_broadcast(bot, recipient_id, message):
     """Re-upload broadcast content as a fresh message, without forwarding attribution."""
     caption = message.caption
@@ -5857,7 +5843,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("💳 Enter your withdrawal account.")
     elif text == "💬 Support":
         context.user_data["child_state"] = "support"
-        await update.effective_message.reply_text("💬 Send your message to the bot owner.")
+        await update.effective_message.reply_text("💬 Send your message to BOT WORLD support.")
     elif text == "📊 Statistics":
         with flask_app.app_context():
             total_users = BotUser.query.filter_by(bot_id=record_id).count()
@@ -6058,7 +6044,6 @@ async def start_managed_bot(record_id: int):
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
-        child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
         child.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, child_user_text))
 
         initialized = False
