@@ -521,7 +521,7 @@ def miniapp_home():
 <section class="view" id="view-promotion"><div class="empty"><b>Coming Soon!</b>Promotion tools are not available yet.</div></section>
 <section class="view" id="view-search"><div class="sectionhead"><div><h2>Find a BOT WORLD bot</h2><p>Search by Telegram bot username.</p></div></div><div class="panel"><div class="formrow"><input class="field" id="searchInput" placeholder="Enter bot username, e.g. @example_bot"><button class="btn" id="searchButton">Search</button></div><div id="searchResult" style="margin-top:14px"></div></div></section>
 <section class="view" id="view-chats"><div class="sectionhead"><div><h2>Community chat</h2><p>Shared BOT WORLD chat space.</p></div><button class="btn secondary" id="refreshChat">↻ Refresh</button></div><div class="panel"><div class="chatlog" id="chatLog"><div class="empty">Loading community chat…</div></div><div class="formrow"><input class="field" id="chatInput" maxlength="1500" placeholder="Write a community message…"><button class="btn" id="sendChat">Send</button></div></div></section>
-<section class="view" id="view-ai"><div class="hero"><div class="eyebrow">AI WORKSPACE</div><h2>AI Creation</h2><p>Build and continue Telegram bot projects from one workspace. AI responses are intentionally paused until you configure your Groq API key.</p></div><div class="panel"><div class="notice warn">AI is not connected yet. Add your Groq API key in the hosting environment before enabling AI Creation. No AI requests will be sent and no placeholder responses will be generated.</div><div class="formrow"><input class="field" id="projectName" placeholder="Project name" disabled><button class="btn" disabled>New project</button></div><textarea class="field" style="margin-top:10px" placeholder="Describe what you want to create…" disabled></textarea><div class="actions"><button class="btn secondary" disabled>＋ Attach image</button><button class="btn secondary" disabled>🎙 Voice input</button></div></div></section>
+<section class="view" id="view-ai"><div class="hero"><div class="eyebrow">AI WORKSPACE</div><h2>AI Creation</h2><p>Give instructions to one of your connected Telegram bots. AI changes are saved only to the bot you select.</p></div><div class="panel"><label class="muted" for="aiBotSelect">Select your connected bot</label><select class="field" id="aiBotSelect" style="margin-top:7px"><option value="">Loading your bots…</option></select><textarea class="field" id="aiInstruction" style="margin-top:12px;min-height:135px" placeholder="Example: Make this bot an auto-verification bot. Ask users for a public channel link and check whether this bot has been added."></textarea><div class="actions"><button class="btn" id="applyAIInstruction">Apply instruction</button><button class="btn secondary" id="refreshAI">Refresh bots</button></div><p class="muted" id="aiStatus">Groq runs on the server. Your API key is never sent to the Mini App.</p><div id="aiResult"></div></div></section>
 <section class="view" id="view-history"><div class="sectionhead"><div><h2>History</h2><p>Saved AI conversations and projects will appear here.</p></div><button class="btn secondary" id="refreshHistory">↻ Refresh</button></div><div id="historyList" class="list"><div class="empty"><b>No saved history yet</b>AI Creation is waiting for your API configuration. Previous projects will appear here when available.</div></div></section>
 </main></div>
 <div id="toast" class="toast hidden"></div>
@@ -536,7 +536,7 @@ function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":
 function notify(message){const t=document.getElementById("toast");t.textContent=message;t.classList.remove("hidden");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.add("hidden"),2600);}
 async function api(path,options){const response=await fetch(path,{...(options||{}),headers:{"Content-Type":"application/json","X-Telegram-Init-Data":initData,...((options&&options.headers)||{})}});const data=await response.json().catch(()=>({}));if(!response.ok||data.ok===false)throw new Error(data.error||"Request failed.");return data;}
 function renderNav(){["desktopNav","mobileNav"].forEach(id=>{const nav=document.getElementById(id);nav.innerHTML=names.map(([key,ico,label])=>'<button data-view="'+key+'" class="'+(active===key?"active":"")+'"><span class="ico">'+ico+'</span>'+label+'</button>').join("");nav.querySelectorAll("button").forEach(btn=>btn.addEventListener("click",()=>openView(btn.dataset.view)));});}
-function openView(key){active=key;document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id==="view-"+key));document.getElementById("pageTitle").textContent=names.find(x=>x[0]===key)[2];renderNav();document.getElementById("mobileNav").classList.remove("open");if(key==="bots")loadBots();if(key==="premium")loadDashboard();if(key==="statistics")loadStats();if(key==="support")loadSupport();if(key==="chats")loadChats();if(key==="history")loadHistory();}
+function openView(key){active=key;document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id==="view-"+key));document.getElementById("pageTitle").textContent=names.find(x=>x[0]===key)[2];renderNav();document.getElementById("mobileNav").classList.remove("open");if(key==="bots")loadBots();if(key==="premium")loadDashboard();if(key==="statistics")loadStats();if(key==="support")loadSupport();if(key==="chats")loadChats();if(key==="ai")loadAIBots();if(key==="history")loadHistory();}
 function stat(label,value,sub){return '<div class="stat"><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(value)+'</strong><small>'+escapeHtml(sub||"")+'</small></div>';}
 async function loadDashboard(){try{const [me,d]=await Promise.all([api("/api/me"),api("/api/dashboard")]);const user=me.user||{};document.getElementById("welcome").textContent="Welcome back, "+(user.first_name||"Owner") +".";document.getElementById("dashStats").innerHTML=stat("Connected bots",d.active_bots,"Currently active")+stat("Total bots",d.total_bots,"Registered to your account")+stat("Membership",user.premium?"Premium":"Free",user.premium_until?"Active membership":"Standard account");document.getElementById("accountCard").innerHTML='<div class="row"><div><b>'+escapeHtml(user.first_name||"BOT WORLD Owner")+'</b><p class="muted">@'+escapeHtml(user.username||"username not set")+'</p></div><span class="tag">OWNER</span></div><div class="grid">'+stat("Special User ID",d.special_id,"BOT WORLD account")+stat("Premium expiry",user.premium_until?new Date(user.premium_until).toLocaleDateString():"—","Membership date")+stat("Deleted bots",d.deleted_bots,"In your account history")+'</div>';document.getElementById("quickAccess").innerHTML=names.filter(x=>["bots","statistics","support","search","ai","history"].includes(x[0])).map(x=>'<button class="panel" data-quick="'+x[0]+'" style="text-align:left;color:var(--text);border:1px solid var(--line)"><b>'+x[1]+' '+x[2]+'</b><p class="muted">Open '+x[2]+'</p></button>').join("");document.querySelectorAll("[data-quick]").forEach(b=>b.addEventListener("click",()=>openView(b.dataset.quick)));document.getElementById("premiumTitle").textContent=user.premium?"Premium is active":"Free membership";document.getElementById("premiumDesc").textContent=user.premium?"Your Premium membership is currently active.":"Your account is currently on the Free plan.";document.getElementById("premiumStats").innerHTML=stat("Current plan",user.premium?"Premium":"Free","Account membership")+stat("Expiry",user.premium_until?new Date(user.premium_until).toLocaleDateString():"Not active","Local date");}catch(e){showFailure(e);}}
 async function loadBots(){const box=document.getElementById("botsList");box.innerHTML='<div class="empty">Loading your bots…</div>';try{const d=await api("/api/bots");if(!d.bots.length){box.innerHTML='<div class="empty"><b>No connected bots yet</b>Connect a bot to see it here.</div>';return;}box.innerHTML=d.bots.map(b=>'<article class="botcard" data-bot="'+b.id+'"><div class="row"><div><h3>'+escapeHtml(b.name)+'</h3><span class="muted">@'+escapeHtml(b.username)+'</span></div><span class="tag '+(b.active?"":"off")+'">'+(b.active?"ACTIVE":"PAUSED")+'</span></div><p class="muted">Created '+new Date(b.created_at).toLocaleDateString()+'</p><div class="row"><span class="muted token" id="token-'+b.id+'">Token: ••••••••••••••••</span><button class="btn secondary" data-token="'+b.id+'">Reveal / Copy</button></div><div class="actions"><button class="btn secondary" data-toggle="'+b.id+'">'+(b.active?"Pause bot":"Resume bot")+'</button><button class="btn danger" data-delete="'+b.id+'">Disconnect</button></div></article>').join("");box.querySelectorAll("[data-token]").forEach(btn=>btn.addEventListener("click",()=>revealToken(btn.dataset.token)));box.querySelectorAll("[data-toggle]").forEach(btn=>btn.addEventListener("click",()=>toggleBot(btn.dataset.toggle)));box.querySelectorAll("[data-delete]").forEach(btn=>btn.addEventListener("click",()=>deleteBot(btn.dataset.delete)));}catch(e){box.innerHTML='<div class="empty">'+escapeHtml(e.message)+'</div>';}}
@@ -550,7 +550,7 @@ async function sendSupport(){const field=document.getElementById("supportText"),
 async function searchBot(){const q=document.getElementById("searchInput").value.trim();const result=document.getElementById("searchResult");if(!q){result.innerHTML='<div class="empty">Enter a bot username to search.</div>';return;}result.innerHTML='<div class="muted">Searching…</div>';try{const d=await api("/api/bots/search?q="+encodeURIComponent(q));result.innerHTML=d.found?'<article class="botcard"><div class="row"><h3>'+escapeHtml(d.bot.name)+'</h3><span class="tag '+(d.bot.active?"":"off")+'">'+(d.bot.active?"ACTIVE":"INACTIVE")+'</span></div><p>@'+escapeHtml(d.bot.username)+'</p><p class="muted">Created by: '+escapeHtml(d.bot.created_by)+'<br>Created: '+new Date(d.bot.created_at).toLocaleDateString()+'</p></article>':'<div class="empty">'+escapeHtml(d.message)+'</div>';}catch(e){result.innerHTML='<div class="empty">'+escapeHtml(e.message)+'</div>';}}
 async function loadChats(){const box=document.getElementById("chatLog");try{const d=await api("/api/miniapp/chats");box.innerHTML=d.messages.length?d.messages.map(m=>'<div class="bubble '+(String(m.telegram_id)===String(d.current_user_id)?"mine":"")+'">'+escapeHtml(m.first_name||"BOT WORLD user")+'<br>'+escapeHtml(m.message)+'<small>'+new Date(m.created_at).toLocaleString()+'</small></div>').join(""):'<div class="empty">No community messages yet. Start the conversation.</div>';box.scrollTop=box.scrollHeight;}catch(e){box.innerHTML='<div class="empty">'+escapeHtml(e.message)+'</div>';}}
 async function sendChat(){const field=document.getElementById("chatInput"),message=field.value.trim();if(!message)return;try{await api("/api/miniapp/chats",{method:"POST",body:JSON.stringify({message})});field.value="";loadChats();}catch(e){notify(e.message);}}
-async function loadHistory(){const box=document.getElementById("historyList");try{const d=await api("/api/miniapp/history");box.innerHTML=d.items.length?d.items.map(x=>'<article class="item"><strong>'+escapeHtml(x.title)+'</strong><p class="muted">'+escapeHtml(x.kind)+' · '+new Date(x.created_at).toLocaleString()+'</p></article>').join(""):'<div class="empty"><b>No saved history yet</b>AI Creation is waiting for your API configuration. Previous projects will appear here when available.</div>';}catch(e){box.innerHTML='<div class="empty">'+escapeHtml(e.message)+'</div>';}}
+async function loadAIBots(){const select=document.getElementById("aiBotSelect");try{const d=await api("/api/bots");select.innerHTML=d.bots.length?d.bots.map(b=>'<option value="'+b.id+'">'+escapeHtml(b.name)+' (@'+escapeHtml(b.username)+')'+(b.active?"":" — PAUSED")+'</option>').join(""):'<option value="">No connected bots</option>';}catch(e){select.innerHTML='<option value="">Could not load bots</option>';document.getElementById("aiStatus").textContent=e.message;}}\nasync function applyAIInstruction(){const botId=document.getElementById("aiBotSelect").value;const instruction=document.getElementById("aiInstruction").value.trim();const status=document.getElementById("aiStatus");const result=document.getElementById("aiResult");if(!botId){status.textContent="Connect a bot first, then select it.";return;}if(!instruction){status.textContent="Enter the instruction you want applied.";return;}status.textContent="AI is analysing your instruction…";result.innerHTML="";document.getElementById("applyAIInstruction").disabled=true;try{const d=await api("/api/miniapp/ai/create",{method:"POST",body:JSON.stringify({bot_id:Number(botId),instruction})});status.textContent=d.message;result.innerHTML='<div class="notice" style="margin-top:12px"><b>Applied to selected bot</b><p>'+escapeHtml(d.summary)+'</p></div>';document.getElementById("aiInstruction").value="";}catch(e){status.textContent=e.message;}finally{document.getElementById("applyAIInstruction").disabled=false;}}\nasync function loadHistory(){const box=document.getElementById("historyList");try{const d=await api("/api/miniapp/history");box.innerHTML=d.items.length?d.items.map(x=>'<article class="item"><strong>'+escapeHtml(x.title)+'</strong><p class="muted">'+escapeHtml(x.kind)+' · '+new Date(x.created_at).toLocaleString()+'</p></article>').join(""):'<div class="empty"><b>No saved history yet</b>AI Creation is waiting for your API configuration. Previous projects will appear here when available.</div>';}catch(e){box.innerHTML='<div class="empty">'+escapeHtml(e.message)+'</div>';}}
 async function showFailure(e){document.getElementById("gate").classList.remove("hidden");app.classList.add("hidden");document.getElementById("gateTitle").textContent="Mini App unavailable";document.getElementById("gateText").textContent=e.message||"Could not load BOT WORLD."; }
 document.getElementById("menuToggle").addEventListener("click",()=>document.getElementById("mobileNav").classList.toggle("open"));
 document.getElementById("connectBotBtn").addEventListener("click",connectBot);
@@ -562,7 +562,7 @@ document.getElementById("searchInput").addEventListener("keydown",e=>{if(e.key==
 document.getElementById("refreshChat").addEventListener("click",loadChats);
 document.getElementById("sendChat").addEventListener("click",sendChat);
 document.getElementById("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter")sendChat();});
-document.getElementById("refreshHistory").addEventListener("click",loadHistory);
+document.getElementById("refreshHistory").addEventListener("click",loadHistory);\ndocument.getElementById("applyAIInstruction").addEventListener("click",applyAIInstruction);\ndocument.getElementById("refreshAI").addEventListener("click",loadAIBots);
 if(!webApp||!initData){document.getElementById("gateTitle").textContent="This section is under maintenance";document.getElementById("gateText").textContent="Open BOT WORLD Mini App from its Telegram button using the owner account.";}
 else{webApp.ready();webApp.expand();api("/api/me").then(()=>{gate.classList.add("hidden");app.classList.remove("hidden");renderNav();loadDashboard();}).catch(e=>{document.getElementById("gateTitle").textContent="This section is under maintenance";document.getElementById("gateText").textContent=e.message||"Only the BOT WORLD owner can open this section.";});}
 })();
@@ -805,6 +805,64 @@ def miniapp_send_chat(user):
     db.session.add(row)
     db.session.commit()
     return jsonify({"ok": True, "message": "Message sent."})
+
+
+@app.post("/api/miniapp/ai/create")
+@require_user
+def miniapp_ai_create(user):
+    data = request.get_json(silent=True) or {}
+    try:
+        bot_id = int(data.get("bot_id", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Select a valid connected bot."}), 400
+    instruction = str(data.get("instruction") or "").strip()
+    if not instruction or len(instruction) > 4000:
+        return jsonify({"ok": False, "error": "Enter an instruction of up to 4000 characters."}), 400
+    selected_bot = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
+    if not selected_bot:
+        return jsonify({"ok": False, "error": "That bot is not connected to your owner account."}), 404
+    if not selected_bot.active:
+        return jsonify({"ok": False, "error": "Resume this bot before applying AI instructions."}), 409
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not groq_key:
+        return jsonify({"ok": False, "error": "Add GROQ_API_KEY to the hosting environment to enable AI Creation."}), 503
+    system_prompt = (
+        "You configure existing Telegram bots using a strict supported-feature schema. Return ONLY valid JSON "
+        "with keys supported (boolean), feature (string), summary (string). The only currently supported feature "
+        "is channel_bot_verification. Choose it only when asked for a bot that, after its normal BOT WORLD "
+        "required-channel flow, asks each user for a public Telegram channel username/link and checks whether "
+        "THIS created bot has been added using Telegram getChatMember. For all other requests set supported false, "
+        "feature unsupported, and explain that no changes were made. Never propose executing generated code or "
+        "changing BOT WORLD itself."
+    )
+    try:
+        response = requests.post("https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": "Bearer " + groq_key, "Content-Type": "application/json"},
+            json={"model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                  "temperature": 0.1, "response_format": {"type": "json_object"},
+                  "messages": [{"role": "system", "content": system_prompt},
+                               {"role": "user", "content": instruction}]}, timeout=35)
+        response.raise_for_status()
+        plan = json.loads(response.json()["choices"][0]["message"]["content"])
+    except requests.RequestException:
+        app.logger.exception("Groq AI Creation request failed")
+        return jsonify({"ok": False, "error": "Groq could not process the instruction. Check the API key, model and hosting logs."}), 502
+    except (KeyError, IndexError, TypeError, ValueError):
+        app.logger.exception("Groq returned an invalid AI Creation response")
+        return jsonify({"ok": False, "error": "AI returned an invalid configuration. Please try again."}), 502
+    if not isinstance(plan, dict) or plan.get("supported") is not True or plan.get("feature") != "channel_bot_verification":
+        return jsonify({"ok": False, "error": str(plan.get("summary") or "This instruction is not supported yet. No changes were made.")[:500]}), 422
+    config = BotConfiguration.query.filter_by(bot_id=selected_bot.id).first()
+    if not config:
+        config = BotConfiguration(bot_id=selected_bot.id, settings={})
+        db.session.add(config)
+    settings = dict(config.settings or {}) if isinstance(config.settings, dict) else {}
+    settings["ai_creation_workflow"] = {"type": "channel_bot_verification", "enabled": True,
+                                        "updated_at": datetime.now(timezone.utc).isoformat()}
+    config.settings = settings
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Instruction saved and activated for the selected bot.",
+                    "summary": str(plan.get("summary") or "The bot will check whether it has been added to the supplied public channel.")[:500]})
 
 
 @app.get("/api/miniapp/history")
