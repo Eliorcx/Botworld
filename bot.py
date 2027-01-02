@@ -2889,7 +2889,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             await q.answer("This page is no longer available.", show_alert=True)
             return
         await q.message.reply_text(
-            f"{str(page.get('title') or 'Information')[:80]}\\n\\n{str(page.get('text') or '')[:2000]}",
+            f"{str(page.get('title') or 'Information')[:80]}\n\n{str(page.get('text') or '')[:2000]}",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Main Menu", callback_data="user:menu:refresh")]])
         )
         return
@@ -4666,7 +4666,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for page in pages if isinstance(pages, list) else []:
             if isinstance(page, dict) and str(page.get("button") or "").strip().casefold() == lowered_text:
                 await update.effective_message.reply_text(
-                    f"{str(page.get('title') or 'Information')[:80]}\\n\\n{str(page.get('text') or '')[:2000]}"
+                    f"{str(page.get('title') or 'Information')[:80]}\n\n{str(page.get('text') or '')[:2000]}"
                 )
                 return
     if state == "task_submit_photo":
