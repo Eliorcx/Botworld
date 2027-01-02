@@ -830,15 +830,15 @@ def miniapp_ai_create(user):
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     if not groq_key:
         return jsonify({"ok": False, "error": "Add GROQ_API_KEY to the hosting environment to enable AI Creation."}), 503
-    system_prompt = (
-        "You configure existing Telegram bots using a strict supported-feature schema. Return ONLY valid JSON "
-        "with keys supported (boolean), feature (string), summary (string). The only currently supported feature "
-        "is channel_bot_verification. Choose it only when asked for a bot that, after its normal BOT WORLD "
-        "required-channel flow, asks each user for a public Telegram channel username/link and checks whether "
-        "THIS created bot has been added using Telegram getChatMember. For all other requests set supported false, "
-        "feature unsupported, and explain that no changes were made. Never propose executing generated code or "
-        "changing BOT WORLD itself."
-    )
+    system_prompt = """
+You are BOT WORLD AI Creation's instruction parser. Configure only the selected existing created bot.
+Return ONLY JSON: {"supported":true,"summary":"...","start_reply":null or {"enabled":true,"text":"exact reply"},"keyword_replies":null or [{"trigger":"phrase","reply":"exact reply","match":"contains"}],"command_replies":null or [{"command":"info","reply":"exact reply"}]}.
+Null means the user did not ask to change that category. A non-null category replaces that category's saved AI rules.
+Support: custom welcome text sent after normal BOT WORLD /start channel verification succeeds; keyword/phrase auto-replies to ordinary text; custom slash commands such as /info.
+Preserve the user's exact reply text. Start text and replies 1-3000 chars. Max 20 keyword rules and 20 custom commands. Trigger 1-80 chars. Match is "contains" unless exact matching is requested. Command names are lowercase letters, digits or underscore, 1-32 chars, without slash.
+Never override /start or /admin, BOT WORLD's required-channel checks, menus, creator/admin workflows or payments. Never generate or execute code, request passwords/tokens, or add spam/dangerous features.
+For unsupported requests return {"supported":false,"summary":"why no change can be made","start_reply":null,"keyword_replies":null,"command_replies":null}.
+"""
     try:
         response = requests.post("https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + groq_key, "Content-Type": "application/json"},
@@ -854,20 +854,44 @@ def miniapp_ai_create(user):
     except (KeyError, IndexError, TypeError, ValueError):
         app.logger.exception("Groq returned an invalid AI Creation response")
         return jsonify({"ok": False, "error": "AI returned an invalid configuration. Please try again."}), 502
-    if not isinstance(plan, dict) or plan.get("supported") is not True or plan.get("feature") != "channel_bot_verification":
+    if not isinstance(plan, dict) or plan.get("supported") is not True:
         explanation = plan.get("summary") if isinstance(plan, dict) else None
         return jsonify({"ok": False, "error": str(explanation or "This instruction is not supported yet. No changes were made.")[:500]}), 422
+    start_reply, keyword_replies, command_replies = plan.get("start_reply"), plan.get("keyword_replies"), plan.get("command_replies")
+    if start_reply is not None and (not isinstance(start_reply, dict) or start_reply.get("enabled") is not True or not isinstance(start_reply.get("text"), str) or not start_reply["text"].strip() or len(start_reply["text"]) > 3000):
+        return jsonify({"ok": False, "error": "AI returned an invalid start reply. No changes were made."}), 422
+    if keyword_replies is not None:
+        if not isinstance(keyword_replies, list) or len(keyword_replies) > 20:
+            return jsonify({"ok": False, "error": "AI returned invalid keyword rules. No changes were made."}), 422
+        for rule in keyword_replies:
+            if not isinstance(rule, dict) or not isinstance(rule.get("trigger"), str) or not rule["trigger"].strip() or len(rule["trigger"]) > 80 or not isinstance(rule.get("reply"), str) or not rule["reply"].strip() or len(rule["reply"]) > 3000 or rule.get("match", "contains") not in ("contains", "exact"):
+                return jsonify({"ok": False, "error": "A keyword rule was invalid. No changes were made."}), 422
+    if command_replies is not None:
+        if not isinstance(command_replies, list) or len(command_replies) > 20:
+            return jsonify({"ok": False, "error": "AI returned invalid command rules. No changes were made."}), 422
+        for rule in command_replies:
+            if not isinstance(rule, dict) or not isinstance(rule.get("command"), str) or not re.fullmatch(r"[a-z0-9_]{1,32}", rule["command"].lower()) or rule["command"].lower() in ("start", "admin") or not isinstance(rule.get("reply"), str) or not rule["reply"].strip() or len(rule["reply"]) > 3000:
+                return jsonify({"ok": False, "error": "A custom command was invalid or conflicts with BOT WORLD. No changes were made."}), 422
+    if start_reply is None and keyword_replies is None and command_replies is None:
+        return jsonify({"ok": False, "error": "No supported bot change was found. No changes were made."}), 422
     config = BotConfiguration.query.filter_by(bot_id=selected_bot.id).first()
     if not config:
         config = BotConfiguration(bot_id=selected_bot.id, settings={})
         db.session.add(config)
     settings = dict(config.settings or {}) if isinstance(config.settings, dict) else {}
-    settings["ai_creation_workflow"] = {"type": "channel_bot_verification", "enabled": True,
-                                        "updated_at": datetime.now(timezone.utc).isoformat()}
+    workflow = dict(settings.get("ai_creation_workflow") or {})
+    workflow["enabled"] = True
+    if start_reply is not None:
+        workflow["start_reply"] = {"enabled": True, "text": start_reply["text"].strip()}
+    if keyword_replies is not None:
+        workflow["keyword_replies"] = [{"trigger": x["trigger"].strip(), "reply": x["reply"].strip(), "match": x.get("match", "contains")} for x in keyword_replies]
+    if command_replies is not None:
+        workflow["command_replies"] = [{"command": x["command"].lower().lstrip("/"), "reply": x["reply"].strip()} for x in command_replies]
+    workflow["updated_at"] = datetime.now(timezone.utc).isoformat()
+    settings["ai_creation_workflow"] = workflow
     config.settings = settings
     db.session.commit()
-    return jsonify({"ok": True, "message": "Instruction saved and activated for the selected bot.",
-                    "summary": str(plan.get("summary") or "The bot will check whether it has been added to the supplied public channel.")[:500]})
+    return jsonify({"ok": True, "message": "Instruction applied to the selected bot.", "summary": str(plan.get("summary") or "The selected bot's reply settings have been updated.")[:500]})
 
 
 @app.get("/api/miniapp/history")
