@@ -811,6 +811,41 @@ def miniapp_send_chat(user):
     return jsonify({"ok": True, "message": "Message sent."})
 
 
+def ai_creation_safety_error(instruction):
+    """Block clearly fraudulent or excluded Telegram-bot requests before AI planning."""
+    text = re.sub(r"\\s+", " ", str(instruction or "")).strip().lower()
+
+    fraud_patterns = [
+        r"\\b(fake|faked|forged|fabricat\\w*)\\b.{0,45}\\b(bank|payment|transfer|receipt|transaction|proof|alert|balance)\\b",
+        r"\\b(bank|payment|transfer|transaction)\\b.{0,45}\\b(fake|faked|forged|fabricat\\w*)\\b",
+        r"\\bflash(ing)?\\b.{0,35}\\b(bank|money|funds|payment|transfer|alert)\\b",
+        r"\\b(fake|forged|fabricated)\\b.{0,35}\\b(alert|receipt|proof|confirmation)\\b",
+        r"\\b(make|show|display|generate)\\b.{0,45}\\b(payment|transfer)\\b.{0,35}\\b(successful|completed|paid)\\b.{0,35}\\b(without|when no|even though no)\\b",
+    ]
+    if any(re.search(pattern, text) for pattern in fraud_patterns):
+        return "I can’t create fake bank alerts, fake transfers, forged receipts, fake balances, or payment confirmations that mislead people. I can help build a legitimate payment bot that verifies real transactions."
+
+    withdrawal_terms = bool(re.search(r"\\b(withdraw\\w*|payout\\w*)\\b", text))
+    refusal_terms = bool(re.search(r"\\b(not paying|won't pay|will not pay|never pay|no payout|don't pay|do not pay|not send.{0,25}anyone|send.{0,20}nowhere|goes nowhere)\\b", text))
+    if withdrawal_terms and refusal_terms:
+        return "I can’t create a withdrawal flow that collects requests while intentionally hiding them and never paying users. A legitimate withdrawal bot must clearly explain its process and handle requests truthfully."
+
+    excluded_patterns = [
+        (r"\\b(bot creator|create bots|bot making platform|bot builder platform)\\b",
+         "AI Creation builds Telegram service bots, not bot-creator platforms."),
+        (r"\\b(group management|group moderation|anti.?spam group|welcome group bot|group admin bot)\\b",
+         "Group-management and group-moderation bots are outside BOT WORLD AI Creation’s scope."),
+        (r"\\b(ad bot|advertising bot|spam bot|mass dm|bulk dm|unsolicited messages)\\b",
+         "Advertising, spam, and unsolicited-messaging bots are not supported."),
+        (r"\\b(mini.?app|web.?app)\\b",
+         "AI Creation currently builds Telegram bots only; Mini Apps and Web Apps are not supported."),
+    ]
+    for pattern, message in excluded_patterns:
+        if re.search(pattern, text):
+            return message
+    return None
+
+
 @app.post("/api/miniapp/ai/create")
 @require_user
 def miniapp_ai_create(user):
@@ -822,6 +857,10 @@ def miniapp_ai_create(user):
     instruction = str(data.get("instruction") or "").strip()
     if not instruction or len(instruction) > 4000:
         return jsonify({"ok": False, "error": "Enter an instruction of up to 4000 characters."}), 400
+    safety_error = ai_creation_safety_error(instruction)
+    if safety_error:
+        app.logger.warning("AI Creation blocked an unsafe or out-of-scope request for owner %s", user.id)
+        return jsonify({"ok": False, "error": safety_error}), 422
     selected_bot = CreatedBot.query.filter_by(id=bot_id, owner_id=user.id, deleted=False).first()
     if not selected_bot:
         return jsonify({"ok": False, "error": "That bot is not connected to your owner account."}), 404
@@ -837,6 +876,7 @@ Null means the user did not ask to change that category. A non-null category rep
 Support: custom welcome text sent after normal BOT WORLD /start channel verification succeeds; keyword/phrase auto-replies to ordinary text; custom slash commands such as /info.
 Preserve the user's exact reply text. Start text and replies 1-3000 chars. Max 20 keyword rules and 20 custom commands. Trigger 1-80 chars. Match is "contains" unless exact matching is requested. Command names are lowercase letters, digits or underscore, 1-32 chars, without slash.
 Never override /start or /admin, BOT WORLD's required-channel checks, menus, creator/admin workflows or payments. Never generate or execute code, request passwords/tokens, or add spam/dangerous features.
+STRICT SAFETY AND SCOPE: Refuse fake bank alerts, fake transfers, forged receipts, fake payment proofs, fake balances, simulated successful payments, and withdrawal systems that deliberately collect requests without a real disclosed payout process. Refuse scams, impersonation, credential theft, deception, and misleading financial claims. Legitimate payment bots are allowed only when transactions are genuinely verified and fees, payout methods, processing status, and limitations are transparent. Build Telegram bots only: do not create Mini Apps/Web Apps, bot-creator platforms, group-management/moderation bots, advertising bots, spam bots, or unsolicited bulk-messaging tools. For any unsafe or excluded request return supported=false and explain briefly.
 For unsupported requests return {"supported":false,"summary":"why no change can be made","start_reply":null,"keyword_replies":null,"command_replies":null}.
 """
     try:
