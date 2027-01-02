@@ -871,13 +871,13 @@ def miniapp_ai_create(user):
         return jsonify({"ok": False, "error": "Add GROQ_API_KEY to the hosting environment to enable AI Creation."}), 503
     system_prompt = """
 You are BOT WORLD AI Creation's instruction parser. Configure only the selected existing created bot.
-Return ONLY JSON: {"supported":true,"summary":"...","start_reply":null or {"enabled":true,"text":"exact reply"},"keyword_replies":null or [{"trigger":"phrase","reply":"exact reply","match":"contains"}],"command_replies":null or [{"command":"info","reply":"exact reply"}]}.
-Null means the user did not ask to change that category. A non-null category replaces that category's saved AI rules.
-Support: custom welcome text sent after normal BOT WORLD /start channel verification succeeds; keyword/phrase auto-replies to ordinary text; custom slash commands such as /info.
-Preserve the user's exact reply text. Start text and replies 1-3000 chars. Max 20 keyword rules and 20 custom commands. Trigger 1-80 chars. Match is "contains" unless exact matching is requested. Command names are lowercase letters, digits or underscore, 1-32 chars, without slash.
+Return ONLY JSON: {"supported":true,"summary":"...","start_reply":null or {"enabled":true,"text":"exact reply"},"keyword_replies":null or [{"trigger":"phrase","reply":"exact reply","match":"contains"}],"command_replies":null or [{"command":"info","reply":"exact reply"}],"custom_pages":null or [{"slug":"about","button":"About Us","title":"About Us","text":"page content"}]}.
+Null means the user did not ask to change that category. A non-null category replaces that category's saved AI rules; custom_pages=[] clears AI-created pages.
+Support: custom welcome text sent after normal BOT WORLD /start channel verification succeeds; keyword/phrase auto-replies to ordinary text; custom slash commands such as /info; and up to 12 useful information pages reachable from the bot's main menu. Pages can form FAQ/help centres, business/service information menus, product or service catalogues, course/lesson libraries, travel guides, and other informational Telegram bot experiences. Each page has a short unique slug, button label, title and exact text. Do not claim to create checkout, bookings, payments, databases, or external integrations through pages alone.
+Preserve the user's exact wording. Start text and replies 1-3000 chars. Max 20 keyword rules, 20 custom commands and 12 custom pages. Trigger 1-80 chars. Match is "contains" unless exact matching is requested. Command names are lowercase letters, digits or underscore, 1-32 chars, without slash. Page slug is lowercase letters, digits or underscore, 1-24 chars; button 1-32 chars; title 1-80 chars; text 1-2000 chars.
 Never override /start or /admin, BOT WORLD's required-channel checks, menus, creator/admin workflows or payments. Never generate or execute code, request passwords/tokens, or add spam/dangerous features.
 STRICT SAFETY AND SCOPE: Refuse fake bank alerts, fake transfers, forged receipts, fake payment proofs, fake balances, simulated successful payments, and withdrawal systems that deliberately collect requests without a real disclosed payout process. Refuse scams, impersonation, credential theft, deception, and misleading financial claims. Legitimate payment bots are allowed only when transactions are genuinely verified and fees, payout methods, processing status, and limitations are transparent. Build Telegram bots only: do not create Mini Apps/Web Apps, bot-creator platforms, group-management/moderation bots, advertising bots, spam bots, or unsolicited bulk-messaging tools. For any unsafe or excluded request return supported=false and explain briefly.
-For unsupported requests return {"supported":false,"summary":"why no change can be made","start_reply":null,"keyword_replies":null,"command_replies":null}.
+For unsupported requests return {"supported":false,"summary":"why no change can be made","start_reply":null,"keyword_replies":null,"command_replies":null,"custom_pages":null}.
 """
     try:
         response = requests.post("https://api.groq.com/openai/v1/chat/completions",
@@ -897,7 +897,7 @@ For unsupported requests return {"supported":false,"summary":"why no change can 
     if not isinstance(plan, dict) or plan.get("supported") is not True:
         explanation = plan.get("summary") if isinstance(plan, dict) else None
         return jsonify({"ok": False, "error": str(explanation or "This instruction is not supported yet. No changes were made.")[:500]}), 422
-    start_reply, keyword_replies, command_replies = plan.get("start_reply"), plan.get("keyword_replies"), plan.get("command_replies")
+    start_reply, keyword_replies, command_replies, custom_pages = plan.get("start_reply"), plan.get("keyword_replies"), plan.get("command_replies"), plan.get("custom_pages")
     if start_reply is not None and (not isinstance(start_reply, dict) or start_reply.get("enabled") is not True or not isinstance(start_reply.get("text"), str) or not start_reply["text"].strip() or len(start_reply["text"]) > 3000):
         return jsonify({"ok": False, "error": "AI returned an invalid start reply. No changes were made."}), 422
     if keyword_replies is not None:
@@ -912,7 +912,21 @@ For unsupported requests return {"supported":false,"summary":"why no change can 
         for rule in command_replies:
             if not isinstance(rule, dict) or not isinstance(rule.get("command"), str) or not re.fullmatch(r"[a-z0-9_]{1,32}", rule["command"].lower()) or rule["command"].lower() in ("start", "admin") or not isinstance(rule.get("reply"), str) or not rule["reply"].strip() or len(rule["reply"]) > 3000:
                 return jsonify({"ok": False, "error": "A custom command was invalid or conflicts with BOT WORLD. No changes were made."}), 422
-    if start_reply is None and keyword_replies is None and command_replies is None:
+    if custom_pages is not None:
+        if not isinstance(custom_pages, list) or len(custom_pages) > 12:
+            return jsonify({"ok": False, "error": "AI returned invalid custom pages. No changes were made."}), 422
+        seen_slugs = set()
+        for page in custom_pages:
+            if (not isinstance(page, dict)
+                or not isinstance(page.get("slug"), str)
+                or not re.fullmatch(r"[a-z0-9_]{1,24}", page["slug"])
+                or page["slug"] in seen_slugs
+                or not isinstance(page.get("button"), str) or not page["button"].strip() or len(page["button"]) > 32
+                or not isinstance(page.get("title"), str) or not page["title"].strip() or len(page["title"]) > 80
+                or not isinstance(page.get("text"), str) or not page["text"].strip() or len(page["text"]) > 2000):
+                return jsonify({"ok": False, "error": "A custom page was invalid. No changes were made."}), 422
+            seen_slugs.add(page["slug"])
+    if start_reply is None and keyword_replies is None and command_replies is None and custom_pages is None:
         return jsonify({"ok": False, "error": "No supported bot change was found. No changes were made."}), 422
     config = BotConfiguration.query.filter_by(bot_id=selected_bot.id).first()
     if not config:
@@ -927,6 +941,8 @@ For unsupported requests return {"supported":false,"summary":"why no change can 
         workflow["keyword_replies"] = [{"trigger": x["trigger"].strip(), "reply": x["reply"].strip(), "match": x.get("match", "contains")} for x in keyword_replies]
     if command_replies is not None:
         workflow["command_replies"] = [{"command": x["command"].lower().lstrip("/"), "reply": x["reply"].strip()} for x in command_replies]
+    if custom_pages is not None:
+        workflow["custom_pages"] = [{"slug": x["slug"], "button": x["button"].strip(), "title": x["title"].strip(), "text": x["text"].strip()} for x in custom_pages]
     workflow["updated_at"] = datetime.now(timezone.utc).isoformat()
     settings["ai_creation_workflow"] = workflow
     config.settings = settings
