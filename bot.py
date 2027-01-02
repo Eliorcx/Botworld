@@ -2579,6 +2579,22 @@ async def restore_premium_bot_data(query, context):
     return True, "✅ All saved Premium settings have been restored. Your bot is active with its previous configuration."
 
 
+async def child_ai_custom_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_message:
+        return
+    command = (update.effective_message.text or "").split()[0].split("@")[0].lstrip("/").lower()
+    if not command or command in ("start", "admin"):
+        return
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
+        workflow = child_settings(record_id).get("ai_creation_workflow") or {}
+    rules = workflow.get("command_replies", []) if isinstance(workflow, dict) else []
+    for rule in rules if isinstance(rules, list) else []:
+        if isinstance(rule, dict) and str(rule.get("command", "")).lower() == command:
+            await update.effective_message.reply_text(str(rule.get("reply") or "")[:3000])
+            return
+
+
 async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or not update.effective_message:
         return
@@ -2618,14 +2634,9 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     with flask_app.app_context():
         ai_workflow = child_settings(record_id).get("ai_creation_workflow") or {}
-    if isinstance(ai_workflow, dict) and ai_workflow.get("enabled") is True and ai_workflow.get("type") == "channel_bot_verification":
-        context.user_data["child_state"] = "ai_channel_bot_verification"
-        await message.reply_text(
-            "🤖 BOT VERIFICATION\n\n"
-            "Send the public Telegram channel username or link (for example, @yourchannel or https://t.me/yourchannel).\n"
-            "I will check whether this bot has been added to that channel."
-        )
-        return
+    start_reply = ai_workflow.get("start_reply") if isinstance(ai_workflow, dict) else None
+    if isinstance(start_reply, dict) and start_reply.get("enabled") is True and start_reply.get("text"):
+        await message.reply_text(str(start_reply["text"])[:3000])
 
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     with flask_app.app_context():
@@ -4612,32 +4623,22 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     child_set_currency_context(record_id)
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
-    state = context.user_data.get("child_state") 
-    if state == "ai_channel_bot_verification":
-        channel_input = text.strip()
-        channel_ref = None
-        if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", channel_input):
-            channel_ref = channel_input
-        else:
-            match = re.fullmatch(r"(?:https?://)?(?:www\.)?t\.me/([A-Za-z0-9_]{5,32})/?", channel_input, re.IGNORECASE)
-            if match:
-                channel_ref = "@" + match.group(1)
-        if not channel_ref:
-            await update.effective_message.reply_text("❌ Rejected. Send a public channel username such as @yourchannel or https://t.me/yourchannel.")
-            return
-        try:
-            chat = await context.bot.get_chat(channel_ref)
-            member = await context.bot.get_chat_member(chat_id=chat.id, user_id=context.bot.id)
-            if member.status in ("creator", "administrator", "member"):
-                context.user_data.pop("child_state", None)
-                await update.effective_message.reply_text("✅ APPROVED\n\nThis bot has been added to " + (chat.title or channel_ref) + ".")
-            else:
-                await update.effective_message.reply_text("❌ REJECTED\n\nThis bot has not been added to that channel yet.")
-        except Exception as exc:
-            log.info("AI channel verification failed for bot %s: %s", record_id, str(exc)[:180])
-            await update.effective_message.reply_text("❌ REJECTED\n\nI could not confirm that this bot has been added. Make sure the channel is public and add this bot, then send the link again.")
-        return
-
+    state = context.user_data.get("child_state")
+    if not state and text and not text.startswith("/"):
+        with flask_app.app_context():
+            ai_workflow = child_settings(record_id).get("ai_creation_workflow") or {}
+        keyword_rules = ai_workflow.get("keyword_replies", []) if isinstance(ai_workflow, dict) else []
+        lowered_text = text.casefold()
+        for rule in keyword_rules if isinstance(keyword_rules, list) else []:
+            if not isinstance(rule, dict):
+                continue
+            trigger = str(rule.get("trigger") or "").strip()
+            if not trigger:
+                continue
+            matched = lowered_text == trigger.casefold() if rule.get("match") == "exact" else trigger.casefold() in lowered_text
+            if matched:
+                await update.effective_message.reply_text(str(rule.get("reply") or "")[:3000])
+                return
     if state == "task_submit_photo":
         task_key = str(context.user_data.get("task_submit_key") or "")
         if not update.effective_message.photo:
@@ -6093,6 +6094,7 @@ async def start_managed_bot(record_id: int):
         child.bot_data["botworld_owner_id"] = owner_telegram_id
         child.add_handler(CommandHandler("start", managed_bot_start_command))
         child.add_handler(CommandHandler("admin", managed_bot_admin_command))
+        child.add_handler(MessageHandler(filters.COMMAND, child_ai_custom_command))
         child.add_handler(CallbackQueryHandler(child_join_callback, pattern=r"^join:"))
         child.add_handler(CallbackQueryHandler(child_user_callback, pattern=r"^user:"))
         child.add_handler(CallbackQueryHandler(child_support_callback, pattern=r"^support:"))
