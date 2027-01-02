@@ -1425,6 +1425,11 @@ def child_user_keyboard(settings=None):
     removed = set(settings.get("removed_menu_items") or [])
     keys = [key for key in keys if key not in removed]
     labels = [child_menu_label(settings, key) for key in keys]
+    workflow = settings.get("ai_creation_workflow") or {}
+    pages = workflow.get("custom_pages", []) if isinstance(workflow, dict) else []
+    for page in pages if isinstance(pages, list) else []:
+        if isinstance(page, dict) and page.get("button"):
+            labels.append(str(page["button"])[:32])
     rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
     return ReplyKeyboardMarkup(rows or [["Menu"]], resize_keyboard=True, is_persistent=True)
 
@@ -1440,6 +1445,11 @@ def child_inline_menu_keyboard(settings=None):
             InlineKeyboardButton(child_menu_label(settings, key), callback_data=f"user:menu:{key}")
             for key in keys[i:i + 2]
         ])
+    workflow = settings.get("ai_creation_workflow") or {}
+    pages = workflow.get("custom_pages", []) if isinstance(workflow, dict) else []
+    for page in pages if isinstance(pages, list) else []:
+        if isinstance(page, dict) and page.get("slug") and page.get("button"):
+            rows.append([InlineKeyboardButton(str(page["button"])[:32], callback_data=f"user:ai_page:{str(page['slug'])[:24]}")])
     return InlineKeyboardMarkup(rows or [[InlineKeyboardButton("🔄 Refresh", callback_data="user:menu:refresh")]])
 
 
@@ -2870,6 +2880,19 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if identity_user and not identity_user.identity_verified:
             await q.message.reply_text("🔐 Account verification is required. Send /start and complete the verification step.")
             return
+    if data.startswith("user:ai_page:"):
+        slug = data.split(":", 2)[2][:24]
+        workflow = runtime_settings.get("ai_creation_workflow") or {}
+        pages = workflow.get("custom_pages", []) if isinstance(workflow, dict) else []
+        page = next((item for item in pages if isinstance(item, dict) and item.get("slug") == slug), None) if isinstance(pages, list) else None
+        if not page:
+            await q.answer("This page is no longer available.", show_alert=True)
+            return
+        await q.message.reply_text(
+            f"{str(page.get('title') or 'Information')[:80]}\\n\\n{str(page.get('text') or '')[:2000]}",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Main Menu", callback_data="user:menu:refresh")]])
+        )
+        return
     if data.startswith("user:withdraw") and runtime_settings.get("withdrawal_enabled", True) is False:
         await q.message.reply_text("Withdrawals are currently turned off.")
         return
@@ -4638,6 +4661,13 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             matched = lowered_text == trigger.casefold() if rule.get("match") == "exact" else trigger.casefold() in lowered_text
             if matched:
                 await update.effective_message.reply_text(str(rule.get("reply") or "")[:3000])
+                return
+        pages = ai_workflow.get("custom_pages", []) if isinstance(ai_workflow, dict) else []
+        for page in pages if isinstance(pages, list) else []:
+            if isinstance(page, dict) and str(page.get("button") or "").strip().casefold() == lowered_text:
+                await update.effective_message.reply_text(
+                    f"{str(page.get('title') or 'Information')[:80]}\\n\\n{str(page.get('text') or '')[:2000]}"
+                )
                 return
     if state == "task_submit_photo":
         task_key = str(context.user_data.get("task_submit_key") or "")
