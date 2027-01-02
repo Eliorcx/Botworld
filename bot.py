@@ -2617,6 +2617,18 @@ async def managed_bot_start_command(update: Update, context: ContextTypes.DEFAUL
 async def child_continue_after_join(message, context, telegram_user, referrer_id=None):
     record_id = int(context.application.bot_data.get("botworld_record_id", 0))
     with flask_app.app_context():
+        ai_workflow = child_settings(record_id).get("ai_creation_workflow") or {}
+    if isinstance(ai_workflow, dict) and ai_workflow.get("enabled") is True and ai_workflow.get("type") == "channel_bot_verification":
+        context.user_data["child_state"] = "ai_channel_bot_verification"
+        await message.reply_text(
+            "🤖 BOT VERIFICATION\\n\\n"
+            "Send the public Telegram channel username or link (for example, @yourchannel or https://t.me/yourchannel).\\n"
+            "I will check whether this bot has been added to that channel."
+        )
+        return
+
+    record_id = int(context.application.bot_data.get("botworld_record_id", 0))
+    with flask_app.app_context():
         settings = child_settings(record_id)
         verification_enabled = settings.get("verification_enabled", False) is True
         existing_user = BotUser.query.filter_by(
@@ -4600,7 +4612,32 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     child_set_currency_context(record_id)
     uid = update.effective_user.id
     owner_id = child_admin_id(context)
-    state = context.user_data.get("child_state")
+    state = context.user_data.get("child_state") 
+    if state == "ai_channel_bot_verification":
+        channel_input = text.strip()
+        channel_ref = None
+        if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", channel_input):
+            channel_ref = channel_input
+        else:
+            match = re.fullmatch(r"(?:https?://)?(?:www\\.)?t\\.me/([A-Za-z0-9_]{5,32})/?", channel_input, re.IGNORECASE)
+            if match:
+                channel_ref = "@" + match.group(1)
+        if not channel_ref:
+            await update.effective_message.reply_text("❌ Rejected. Send a public channel username such as @yourchannel or https://t.me/yourchannel.")
+            return
+        try:
+            chat = await context.bot.get_chat(channel_ref)
+            member = await context.bot.get_chat_member(chat_id=chat.id, user_id=context.bot.id)
+            if member.status in ("creator", "administrator", "member"):
+                context.user_data.pop("child_state", None)
+                await update.effective_message.reply_text("✅ APPROVED\\n\\nThis bot has been added to " + (chat.title or channel_ref) + ".")
+            else:
+                await update.effective_message.reply_text("❌ REJECTED\\n\\nThis bot has not been added to that channel yet.")
+        except Exception as exc:
+            log.info("AI channel verification failed for bot %s: %s", record_id, str(exc)[:180])
+            await update.effective_message.reply_text("❌ REJECTED\\n\\nI could not confirm that this bot has been added. Make sure the channel is public and add this bot, then send the link again.")
+        return
+
     if state == "task_submit_photo":
         task_key = str(context.user_data.get("task_submit_key") or "")
         if not update.effective_message.photo:
