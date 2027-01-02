@@ -851,7 +851,8 @@ def miniapp_ai_create(user):
         app.logger.exception("Groq returned an invalid AI Creation response")
         return jsonify({"ok": False, "error": "AI returned an invalid configuration. Please try again."}), 502
     if not isinstance(plan, dict) or plan.get("supported") is not True or plan.get("feature") != "channel_bot_verification":
-        return jsonify({"ok": False, "error": str(plan.get("summary") or "This instruction is not supported yet. No changes were made.")[:500]}), 422
+        explanation = plan.get("summary") if isinstance(plan, dict) else None
+        return jsonify({"ok": False, "error": str(explanation or "This instruction is not supported yet. No changes were made.")[:500]}), 422
     config = BotConfiguration.query.filter_by(bot_id=selected_bot.id).first()
     if not config:
         config = BotConfiguration(bot_id=selected_bot.id, settings={})
