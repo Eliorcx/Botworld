@@ -813,31 +813,31 @@ def miniapp_send_chat(user):
 
 def ai_creation_safety_error(instruction):
     """Block clearly fraudulent or excluded Telegram-bot requests before AI planning."""
-    text = re.sub(r"\\s+", " ", str(instruction or "")).strip().lower()
+    text = re.sub(r"\s+", " ", str(instruction or "")).strip().lower()
 
     fraud_patterns = [
-        r"\\b(fake|faked|forged|fabricat\\w*)\\b.{0,45}\\b(bank|payment|transfer|receipt|transaction|proof|alert|balance)\\b",
-        r"\\b(bank|payment|transfer|transaction)\\b.{0,45}\\b(fake|faked|forged|fabricat\\w*)\\b",
-        r"\\bflash(ing)?\\b.{0,35}\\b(bank|money|funds|payment|transfer|alert)\\b",
-        r"\\b(fake|forged|fabricated)\\b.{0,35}\\b(alert|receipt|proof|confirmation)\\b",
-        r"\\b(make|show|display|generate)\\b.{0,45}\\b(payment|transfer)\\b.{0,35}\\b(successful|completed|paid)\\b.{0,35}\\b(without|when no|even though no)\\b",
+        r"\b(fake|faked|forged|fabricat\w*)\b.{0,45}\b(bank|payment|transfer|receipt|transaction|proof|alert|balance)\b",
+        r"\b(bank|payment|transfer|transaction)\b.{0,45}\b(fake|faked|forged|fabricat\w*)\b",
+        r"\bflash(ing)?\b.{0,35}\b(bank|money|funds|payment|transfer|alert)\b",
+        r"\b(fake|forged|fabricated)\b.{0,35}\b(alert|receipt|proof|confirmation)\b",
+        r"\b(make|show|display|generate)\b.{0,45}\b(payment|transfer)\b.{0,35}\b(successful|completed|paid)\b.{0,35}\b(without|when no|even though no)\b",
     ]
     if any(re.search(pattern, text) for pattern in fraud_patterns):
         return "I can’t create fake bank alerts, fake transfers, forged receipts, fake balances, or payment confirmations that mislead people. I can help build a legitimate payment bot that verifies real transactions."
 
-    withdrawal_terms = bool(re.search(r"\\b(withdraw\\w*|payout\\w*)\\b", text))
-    refusal_terms = bool(re.search(r"\\b(not paying|won't pay|will not pay|never pay|no payout|don't pay|do not pay|not send.{0,25}anyone|send.{0,20}nowhere|goes nowhere)\\b", text))
+    withdrawal_terms = bool(re.search(r"\b(withdraw\w*|payout\w*)\b", text))
+    refusal_terms = bool(re.search(r"\b(not paying|won't pay|will not pay|never pay|no payout|don't pay|do not pay|not send.{0,25}anyone|send.{0,20}nowhere|goes nowhere)\b", text))
     if withdrawal_terms and refusal_terms:
         return "I can’t create a withdrawal flow that collects requests while intentionally hiding them and never paying users. A legitimate withdrawal bot must clearly explain its process and handle requests truthfully."
 
     excluded_patterns = [
-        (r"\\b(bot creator|create bots|bot making platform|bot builder platform)\\b",
+        (r"\b(bot creator|create bots|bot making platform|bot builder platform)\b",
          "AI Creation builds Telegram service bots, not bot-creator platforms."),
-        (r"\\b(group management|group moderation|anti.?spam group|welcome group bot|group admin bot)\\b",
+        (r"\b(group management|group moderation|anti.?spam group|welcome group bot|group admin bot)\b",
          "Group-management and group-moderation bots are outside BOT WORLD AI Creation’s scope."),
-        (r"\\b(ad bot|advertising bot|spam bot|mass dm|bulk dm|unsolicited messages)\\b",
+        (r"\b(ad bot|advertising bot|spam bot|mass dm|bulk dm|unsolicited messages)\b",
          "Advertising, spam, and unsolicited-messaging bots are not supported."),
-        (r"\\b(mini.?app|web.?app)\\b",
+        (r"\b(mini.?app|web.?app)\b",
          "AI Creation currently builds Telegram bots only; Mini Apps and Web Apps are not supported."),
     ]
     for pattern, message in excluded_patterns:
