@@ -2621,8 +2621,8 @@ async def child_continue_after_join(message, context, telegram_user, referrer_id
     if isinstance(ai_workflow, dict) and ai_workflow.get("enabled") is True and ai_workflow.get("type") == "channel_bot_verification":
         context.user_data["child_state"] = "ai_channel_bot_verification"
         await message.reply_text(
-            "🤖 BOT VERIFICATION\\n\\n"
-            "Send the public Telegram channel username or link (for example, @yourchannel or https://t.me/yourchannel).\\n"
+            "🤖 BOT VERIFICATION\n\n"
+            "Send the public Telegram channel username or link (for example, @yourchannel or https://t.me/yourchannel).\n"
             "I will check whether this bot has been added to that channel."
         )
         return
@@ -4470,7 +4470,7 @@ async def child_user_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     try:
                         await context.bot.send_message(
                             chat_id=child_admin_id(context),
-                            text=f"⚠️ Withdrawal WD-{request_id} was recorded as PENDING, but its pending receipt could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\\n\\nCheck that this bot is still an administrator in the channel and can post messages."
+                            text=f"⚠️ Withdrawal WD-{request_id} was recorded as PENDING, but its pending receipt could not be sent to the configured Payment Channel. Telegram error: {str(exc)[:700]}\n\nCheck that this bot is still an administrator in the channel and can post messages."
                         )
                     except Exception:
                         log.exception("Could not notify owner about failed pending payment-channel delivery for withdrawal %s", request_id)
@@ -4619,7 +4619,7 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if re.fullmatch(r"@[A-Za-z0-9_]{5,32}", channel_input):
             channel_ref = channel_input
         else:
-            match = re.fullmatch(r"(?:https?://)?(?:www\\.)?t\\.me/([A-Za-z0-9_]{5,32})/?", channel_input, re.IGNORECASE)
+            match = re.fullmatch(r"(?:https?://)?(?:www\.)?t\.me/([A-Za-z0-9_]{5,32})/?", channel_input, re.IGNORECASE)
             if match:
                 channel_ref = "@" + match.group(1)
         if not channel_ref:
@@ -4630,12 +4630,12 @@ async def child_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             member = await context.bot.get_chat_member(chat_id=chat.id, user_id=context.bot.id)
             if member.status in ("creator", "administrator", "member"):
                 context.user_data.pop("child_state", None)
-                await update.effective_message.reply_text("✅ APPROVED\\n\\nThis bot has been added to " + (chat.title or channel_ref) + ".")
+                await update.effective_message.reply_text("✅ APPROVED\n\nThis bot has been added to " + (chat.title or channel_ref) + ".")
             else:
-                await update.effective_message.reply_text("❌ REJECTED\\n\\nThis bot has not been added to that channel yet.")
+                await update.effective_message.reply_text("❌ REJECTED\n\nThis bot has not been added to that channel yet.")
         except Exception as exc:
             log.info("AI channel verification failed for bot %s: %s", record_id, str(exc)[:180])
-            await update.effective_message.reply_text("❌ REJECTED\\n\\nI could not confirm that this bot has been added. Make sure the channel is public and add this bot, then send the link again.")
+            await update.effective_message.reply_text("❌ REJECTED\n\nI could not confirm that this bot has been added. Make sure the channel is public and add this bot, then send the link again.")
         return
 
     if state == "task_submit_photo":
